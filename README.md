@@ -70,26 +70,54 @@ Mobile phones often undermine the social and cultural experiences they are meant
 
 ### System-Level Diagrams
 
+
 ### Security Requirements Specification
+
+##### Overview 
+The security system for our product shall ensure that only legitimate venue devices can trigger phone-use restrictions and that restriction messages cannot be modified or spoofed. 
+
+##### Definitions / Abbreviations
+N/A at the moment 
+
+##### Functionality  
 
 | ID     | Description                                                                                                                                                                                                               |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| SEC-01 | XYZ                                                                                                                 |
-| SEC-02 | XYZ                                                                                                                                           |
-| SEC-03 | XYZ        
+| SEC-01 | The system shall verify that a detected venue device is authorized before applying any venue profile.                                                                                                                 |
+| SEC-02 | The system shall reject venue-profile messages that have been modified, corrupted, or cannot be verified as authentic.                                                                                                                                           |
+| SEC-03 | The system shall not allow venue profiles to disable emergency communication or other designated essential phone functions.         |
+| SEC-04 | The venue device shall accept only verified firmware updates from an authorized source.        
 
 ### Hardware Requirements Specification
 
+##### Overview 
+The hardware for our product shall provide the wireless communication, local input/output, processing, storage, and power required for a museum venue device to operate throughout normal use.
+
+##### Definitions / Abbreviations
+##### Functionality  
+
 | ID     | Description                                                                                                                                                                                                               |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| HRS-01 | XYZ                                                                                                                 |
-| HRS-02 | XYZ                                                                                                                                           |
-| HRS-03 | XYZ        
+| HRS-01 | The venue device shall include a BLE-capable microcontroller capable of running the required embedded firmware.                                                                                                                 |
+| HRS-02 | The venue device shall include a power source sufficient to operate for at least one full museum operating day between charges or battery replacements.                                                                                                                                           |
+| HRS-03 | The venue device shall include a physical control for starting/ending or configuring Museum Mode and an LED indicator for device/mode status.        
 
 ### Software Requirements Specification
 
+##### Overview 
+The software for our product shall detect the appropriate museum context, activate and deactivate venue-defined phone restrictions, preserve relevant phone functionality, and support administration of the venue profile.
+
+##### Users
+Museum visitors, museum staff/administrators
+
+##### Definitions / Abbreviations
+Museum Mode: The state in which a museum-defined phone-use profile is active.
+
+##### Functionality  
+
 | ID     | Description                                                                                                                                                                                                               |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| SRS-01 | XYZ                                                                                                                 |
-| SRS-02 | XYZ                                                                                                                                           |
-| SRS-03 | XYZ        
+| SRS-01 | The system shall detect when a participating visitor enters or activates a participating venue context and shall identify the associated venue profile.                                                                                                                 |
+| SRS-02 | The system shall activate Museum Mode by restricting the applications specified by the venue profile while preserving designated relevant functions such as audio guides, accessibility tools, cameras, and emergency communication.                                                                                                                                           |
+| SRS-03 | The system shall deactivate Museum Mode and restore normal phone access when the user leaves the configured venue context or performs the configured exit interaction.                |
+| SRS-04 | Museum staff shall be able to configure and update the venue profile that determines which applications or functions are restricted or preserved.    
