@@ -1,21 +1,23 @@
 # ESE5180: IoT Venture
 
-**Team Number:**
+**Team Number:** 9
 
-**Team Name:**
+**Team Name:** ILA
 
 | Team Member Name | Email Address       |
 |------------------|---------------------|
-| [Name 1]         | [Email 1]           |
-| [Name 2]         | [Email 2]           |
-| [Name 3]         | [Email 3]           |
-| [Name 4]         | [Email 4]           |
+| Amy Luo         | amyluo@engineering.upenn.edu           |
+| Lori Brown        | blor@engineering.upenn.edu           |
+| Ishani Wadhwa         | wadhwai@engineering.upenn.edu           |
 
 **GitHub Repository URL:**
+https://github.com/aluo13/t09-ILA 
 
 ## Concept Development
 
 ### Product Function
+Mobile phones often undermine the social and cultural experiences they are meant to support, distracting users in spaces such as museums, theaters, and community gatherings. Our system uses BLE-based proximity detection and authenticated venue beacons to detect when a user enters a participating space and automatically restricts access to selected applications while preserving relevant functions (e.g., audio guides, accessibility tools, emergency communication). This enables each space to shape phone use around the experience it wants to create. 
+
 
 ### Target Market & Demographics
 
