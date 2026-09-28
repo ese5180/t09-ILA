@@ -35,18 +35,16 @@ Mobile phones often undermine the social and cultural experiences they are meant
 
 ### Hardware Requirements Specification
 
-| ID     | Description  
- |
+| ID     | Description                                                                                                                                                                                                               |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | HRS-01 | XYZ                                                                                                                 |
 | HRS-02 | XYZ                                                                                                                                           |
-| HRS-03 | XYZ     
+| HRS-03 | XYZ        
 
 ### Software Requirements Specification
 
-| ID     | Description  
- |
+| ID     | Description                                                                                                                                                                                                               |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | SRS-01 | XYZ                                                                                                                 |
 | SRS-02 | XYZ                                                                                                                                           |
-| SRS-03 | XYZ     
+| SRS-03 | XYZ        
