@@ -21,7 +21,53 @@ Mobile phones often undermine the social and cultural experiences they are meant
 
 ### Target Market & Demographics
 
+#### Who will be using your product? 
+1. Primary users: Museum visitors who want to remain engaged with the physical experience while minimizing unnecessary phone distractions
+2. Administrative users: Museum staff responsible for visitor or digital experience, who configure the venue's permitted and restricted functionality
+
+#### Who will be purchasing your product?
+1. Primary customers: U.S. museums and cultural institutions, particularly visitor-experience, digital-experience, and operations teams
+2. Potential secondary markets: Theaters, concert venues, galleries, libraries, universities, restaurants, private-event hosts, and eventually consumers interested in digital minimalism or smart-home technology
+3. Potential B2B pricing model: One-time hardware/setup fee + recurring software/device-management subscription
+4. Potential B2C expansion: One-time purchase of a household beacon/hub with optional premium software features
+
+#### Where in the world (or space!) would you deploy your product?
+1. Primary deployment: U.S. museums, initially concentrating on museums in major Northeast metropolitan cities (e.g., Philadelphia, New York City, Baltimore, Boston, and Washington DC)
+2. BLE beacons could be installed at museum entrances or within individual galleries/exhibit zones depending on the desired level of location specificity
+
+#### How large is the market you’re targeting, in US dollars?
+1. **TAM: ~$82.5M**
+   - ~33,000 estimated U.S. museums × ~$2,500 estimated first-year revenue per museum
+   - *$2,500 is a preliminary pricing assumption that will be refined following BOM, software-cost, stakeholder, and pricing analysis.*
+
+2. **SAM: ~$2.83M**
+   - ~1,130 AAM-accredited museums × ~$2,500 estimated first-year revenue per museum
+   - *Accreditation is used as an initial proxy for established institutions with formal operations, visitor-experience infrastructure, and greater capacity to adopt new technology.*
+
+#### How much of that market do you expect to capture, in US dollars?
+1. SOM: ~$25K–$50K in initial first-year customer revenue
+2. Initial geographic focus: major Northeast metropolitan cities (e.g., Philadelphia, New York City, Baltimore, Boston, and Washington DC); expand into additional US markets after validating demand 
+3. 10–20 museums × ~$2,500 estimated first-year revenue
+
+
+#### What competitors are already in the space?
+1. Brick
+  - Personal physical device that lets users manually activate app-blocking modes
+  - Difference: user-controlled and individual; our system uses venue-based BLE profiles 
+
+2. Yondr
+  - Creates phone-free spaces using locking pouches
+  - Difference: all-or-nothing; our system preserves context-relevant functionality
+
+3. Core differentiation
+  - Venue-defined restrictions
+  - Selective preservation of context-relevant phone functionality
+  - Automatic BLE-based proximity detection
+
+
 ### Stakeholders
+1. Contacted; awaiting responses: PMA, The Barnes Foundation, Penn Museum, Kimmel Center for the Performing Arts
+2. Informal conversations with several (4) Penn students/classmates indicated interest in the concept and provided initial feedback on potential use cases
 
 ### System-Level Diagrams
 
