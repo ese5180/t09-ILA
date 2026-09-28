@@ -16,8 +16,7 @@ https://github.com/aluo13/t09-ILA
 ## Concept Development
 
 ### Product Function
-Mobile phones often undermine the social and cultural experiences they are meant to support, distracting users in spaces such as museums, theaters, and community gatherings. Our system uses BLE-based proximity detection and authenticated venue beacons to detect when a user enters a participating space and automatically restricts access to selected applications while preserving relevant functions (e.g., audio guides, accessibility tools, emergency communication). This enables each space to shape phone use around the experience it wants to create. 
-
+Mobile phones often undermine the social and cultural experiences they are meant to support, distracting users in spaces such as museums, theaters, and community gatherings. Our system combines a physical opt-in interaction with BLE-based proximity detection to activate and maintain venue-defined application restrictions while preserving relevant functions (e.g., audio guides, accessibility tools, emergency communication). This enables each space to shape phone use around the experience it wants to create.
 
 ### Target Market & Demographics
 
@@ -38,11 +37,11 @@ Mobile phones often undermine the social and cultural experiences they are meant
 #### How large is the market you’re targeting, in US dollars?
 1. **TAM: ~$82.5M**
    - ~33,000 estimated U.S. museums × ~$2,500 estimated first-year revenue per museum
-   - *$2,500 is a preliminary pricing assumption that will be refined following BOM, software-cost, stakeholder, and pricing analysis.*
+   - *$2,500 is a preliminary pricing assumption that will be refined following BOM, software-cost, stakeholder, and pricing analysis*
 
 2. **SAM: ~$2.83M**
    - ~1,130 AAM-accredited museums × ~$2,500 estimated first-year revenue per museum
-   - *Accreditation is used as an initial proxy for established institutions with formal operations, visitor-experience infrastructure, and greater capacity to adopt new technology.*
+   - *Accreditation is used as an initial proxy for established institutions with formal operations, visitor-experience infrastructure, and greater capacity to adopt new technology*
 
 #### How much of that market do you expect to capture, in US dollars?
 1. SOM: ~$25K–$50K in initial first-year customer revenue
@@ -53,11 +52,11 @@ Mobile phones often undermine the social and cultural experiences they are meant
 #### What competitors are already in the space?
 1. Brick
   - Personal physical device that lets users manually activate app-blocking modes
-  - Difference: user-controlled and individual; our system uses venue-based BLE profiles 
+  - Differentiation: user-controlled and individual; our system uses venue-based BLE profiles 
 
 2. Yondr
-  - Creates phone-free spaces using locking pouches
-  - Difference: all-or-nothing; our system preserves context-relevant functionality
+  - Creates phone-free environments by physically securing visitors' phones in locking pouches
+  - Differentatiation: removes access to phones altogether; our system is selective, preserves context-relevant functionality
 
 3. Core differentiation
   - Venue-defined restrictions
