@@ -27,7 +27,7 @@ Mobile phones often undermine the social and cultural experiences they are meant
 
 ### Security Requirements Specification
 
-                                                                                                                  |
+| ID     | Description                                                                                                                                                                                                               |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | SEC-01 | XYZ                                                                                                                 |
 | SEC-02 | XYZ                                                                                                                                           |
@@ -35,6 +35,7 @@ Mobile phones often undermine the social and cultural experiences they are meant
 
 ### Hardware Requirements Specification
 
+| ID     | Description  
  |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | HRS-01 | XYZ                                                                                                                 |
@@ -43,6 +44,7 @@ Mobile phones often undermine the social and cultural experiences they are meant
 
 ### Software Requirements Specification
 
+| ID     | Description  
  |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | SRS-01 | XYZ                                                                                                                 |
