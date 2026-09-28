@@ -83,6 +83,8 @@ Mobile phones often undermine the social and cultural experiences they are meant
 
 ### System-Level Diagrams
 
+![System-Level Diagrams](systemdiagram.png)
+
 The system consists of three primary components:
 
 1. **Visitor phone**
