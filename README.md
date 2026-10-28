@@ -1,8 +1,8 @@
-# ESE5180: IoT Venture
+# ESE5180: IoT Venture — Lab Action Recorder
 
 **Team Number:** 9
 
-**Team Name:** ILA
+**Team Name:** Material Girl
 
 | Team Member Name | Email Address |
 |------------------|---------------|
@@ -10,160 +10,219 @@
 | Lori Brown | blor@engineering.upenn.edu |
 | Ishani Wadhwa | wadhwai@engineering.upenn.edu |
 
-**GitHub Repository URL:**  
-https://github.com/aluo13/t09-ILA
+**GitHub Repository URL:**
+
+https://github.com/ese5180/t09-ILA
 
 ## Concept Development
 
 ### Product Function
 
-Mobile phones often undermine the social and cultural experiences they are meant to support, distracting users in spaces such as museums, theaters, and community gatherings. Our system combines a physical opt-in interaction with BLE-based proximity detection and a screenless handheld device that allows visitors to interact with and save nearby exhibits without using their phones, while Museum Mode limits distracting applications and preserves essential phone functions. This enables each space to shape phone use around the experience it wants to create while allowing visitors to engage digitally without returning to their screens.
+Researchers performing laboratory experiments need to document what happened, when it happened, and which samples and protocol steps were involved. Our project is an affordable, attachable lab recorder that combines camera observations, spoken notes, and physical step markers into a timestamped experiment record. It uses a Seeed Studio XIAO nRF52840 as its BLE-enabled controller, with camera and microphone hardware appropriate to the selected board variant.
+
+The proposed system uses local edge processing to identify broad hand and object movements over a few seconds, including hand movement, pipette movement, tube handling, and periods of inactivity. The researcher presses a button to start or stop recording and mark protocol steps; a NeoPixel indicates recording and device status. A nearby phone or computer receives event records over BLE and associates them with experiment, sample, and protocol identifiers. Cloud services transcribe uploaded verbal notes and analyze the timeline against the protocol, with researcher review before observations become confirmed records.
+
+The vision design targets 160 × 160 or 224 × 224 model inputs at a few analyzed frames per second. A lightweight detector would locate relevant objects, while a short history of positions, motion features, and confidence scores would support coarse tracking and action classification over approximately two to three seconds. Recognizing a pipetting-like movement does not establish that liquid was transferred or that a particular volume was dispensed. An unknown state and researcher corrections are part of the intended workflow.
+
+**Hardware feasibility:** The XIAO nRF52840 has a 64 MHz Cortex-M4F processor and 256 KB RAM. It does not include the ESP32-S3 Sense's camera, microSD slot, Wi-Fi, or 8 MB PSRAM. The nRF52840 Sense variant adds a PDM microphone and IMU; the standard nRF52840 needs an external microphone. Both require additional camera hardware. These distinctions are documented in [Seeed's XIAO nRF52840 guide](https://wiki.seeedstudio.com/XIAO_BLE/). Earlier ESP32-S3 vision expectations do not establish performance on this board. The camera interface, model size, resolution, and simultaneous audio/BLE/storage workload must be validated; a separate local vision processor may be needed to meet the original vision targets.
+
+The project is at the concept/prototype-planning stage. Action-recognition accuracy, sustained frame rate, power consumption, and battery runtime have not yet been measured.
 
 ### Target Market & Demographics
 
 #### Who will be using your product?
 
-1. Primary users: Museum visitors who want to remain engaged with the physical experience while minimizing unnecessary phone distractions.
-2. Administrative users: Museum staff responsible for visitor or digital experience, who configure Museum Mode and manage exhibit information and deployed devices.
+1. Primary users: Bench researchers, laboratory technicians, and graduate students performing repeated experiments involving pipettes, tubes, and sample handling.
+2. Educational users: Students and instructors in teaching laboratories who need to review experimental sequences and improve documentation habits.
+3. Administrative users: Lab managers and principal investigators who organize protocols, review experiment records, and manage shared devices and access.
 
 #### Who will be purchasing your product?
 
-1. Primary customers: U.S. museums and cultural institutions, particularly visitor-experience, digital-experience, and operations teams.
-2. Potential secondary markets: Galleries, historical sites, theaters, libraries, universities, and other cultural spaces seeking to reduce visitor phone use while preserving digital interaction.
-3. Potential B2B pricing model: One-time hardware/setup fee for handheld devices and exhibit infrastructure plus a recurring software/device-management subscription.
+1. Primary customers: Academic research laboratories and university departments purchasing equipment for researchers or shared benches.
+2. Potential business customers: Biotechnology and other research organizations seeking affordable tools for experiment documentation.
+3. Potential secondary customers: Teaching laboratories and shared research facilities.
+4. Potential pricing model: One-time hardware purchase with an optional software subscription for transcription, protocol analysis, storage, and device management. Pricing remains subject to BOM and customer validation.
 
 #### Where in the world (or space!) would you deploy your product?
 
-1. Primary deployment: U.S. museums, initially concentrating on museums in major Northeast metropolitan cities (e.g., Philadelphia, New York City, Baltimore, Boston, and Washington, DC).
-2. BLE beacons would be installed near individual artworks or exhibit zones. Screenless handheld devices would be distributed to participating visitors at museum entry and returned at the end of the visit.
-3. NFC at the museum entrance would provide a deliberate physical interaction for activating Museum Mode on the visitor's phone.
+1. Proposed initial deployment: University research and teaching laboratories in the Philadelphia area, followed by other U.S. research settings after pilot validation.
+2. The first prototype would attach to a stable bench fixture or stand with a clear view of a small working area. A consistent camera position makes it easier to distinguish object motion from camera motion.
+3. A nearby BLE-capable phone or computer would collect events and provide the internet connection for cloud processing. The nRF52840 itself does not provide Wi-Fi.
+4. Wearable mounting is a future option requiring separate testing because researcher movement, occlusion, and changing viewpoints complicate recognition.
 
 #### How large is the market you’re targeting, in US dollars?
 
-1. **TAM: ~$82.5M**
-   - ~33,000 estimated U.S. museums × ~$2,500 estimated first-year revenue per museum
-   - *$2,500 remains a preliminary pricing assumption and will be refined following BOM, software-cost, stakeholder, and pricing analysis. In particular, the addition of visitor handheld devices may materially change expected per-museum hardware costs.*
-
-2. **SAM: ~$2.83M**
-   - ~1,130 AAM-accredited museums × ~$2,500 estimated first-year revenue per museum
-   - *Accreditation is used as an initial proxy for established institutions with formal operations, visitor-experience infrastructure, and greater capacity to adopt new technology.*
+1. **TAM: To be determined.** Calculate eligible laboratory sites × expected devices per site × validated device price, with optional software revenue reported separately.
+2. **SAM: To be determined.** Restrict the calculation to laboratories with observable bench workflows, suitable recording policies, and purchasing channels the team can serve.
+3. No verified lab counts, device price, or subscription price have been established. The earlier museum and clothing-scanner market estimates do not apply to this product. Dollar estimates will be added after market research, BOM costing, and interviews.
 
 #### How much of that market do you expect to capture, in US dollars?
 
-1. **SOM: ~$25K–$50K in initial first-year customer revenue**
-2. Initial geographic focus: major Northeast metropolitan cities (e.g., Philadelphia, New York City, Baltimore, Boston, and Washington, DC), followed by expansion into additional U.S. markets after validating demand.
-3. Initial assumption: 10–20 museums × ~$2,500 estimated first-year revenue.
-4. *SOM will be revised as the per-museum hardware model and expected number of handheld devices/beacons are defined.*
+1. **SOM: To be determined following pilot recruitment and pricing validation.**
+2. Estimate initial revenue as reachable purchasing labs × devices purchased per lab × device price, plus any validated first-year software revenue.
+3. The initial focus is a small local pilot to measure documentation value, recognition reliability, and willingness to pay. No lab commitments, sales volumes, or revenue forecasts are claimed yet.
 
 #### What competitors are already in the space?
 
-1. **Brick**
-   - Personal physical device that lets users manually activate app-blocking modes.
-   - Differentiation: Brick focuses on individual app blocking; our system is designed around a museum experience and provides a dedicated screenless interface for interacting with physical exhibits while the visitor's phone remains put away.
-
-2. **Yondr**
-   - Creates phone-free environments by physically securing visitors' phones in locking pouches.
-   - Differentiation: Yondr removes access to the phone altogether; our system reduces distracting phone use while preserving essential functionality and providing a separate physical interface for digital interaction with the museum.
-
-3. **Traditional museum audio guides / handheld guides**
-   - Provide museum-specific information through dedicated visitor devices.
-   - Differentiation: our handheld is designed to be screenless and context-aware, using BLE proximity to identify nearby exhibits and allowing lightweight interactions such as saving an artwork for later exploration rather than recreating a phone-based interface.
-
+1. **Benchling Notebook**
+   - Provides an electronic workspace for documenting experiments and managing research information. [Product information](https://www.benchling.com/notebook)
+   - Proposed differentiation: An attachable capture device that creates timestamped movement observations and spoken-note records at the bench. It could complement existing notebook workflows; no integration is implemented yet.
+2. **LabArchives**
+   - Provides electronic lab notebooks for organizing and sharing scientific data. [Product information](https://www.labarchives.com/)
+   - Proposed differentiation: Physical recording controls and local sensing that help capture an experiment as it happens, with reviewed records available for later documentation.
+3. **Manual lab notebooks, voice recorders, and general-purpose video cameras**
+   - Alternative ways to document procedures, observations, and recordings.
+   - Proposed differentiation: Combine coarse action events, verbal notes, sample context, and protocol-step markers in one synchronized timeline.
 4. **Core differentiation**
-   - Screenless, context-aware visitor interface.
-   - BLE-based identification of nearby exhibits.
-   - Physical interaction with exhibits without requiring visitors to retrieve their phones.
-   - Ability to save exhibits during the visit for later exploration.
-   - Integration with Museum Mode to reduce distracting phone use while preserving essential functionality.
+   - Affordable, attachable hardware with simple physical controls.
+   - Local processing of broad movements over time, subject to hardware validation.
+   - BLE synchronization of compact experiment events.
+   - Cloud transcription and protocol analysis linked to researcher-reviewed records.
+   - Explicit distinction between inferred actions and confirmed experimental observations.
 
 ### Stakeholders
 
-1. Contacted; awaiting responses: Philadelphia Museum of Art, The Barnes Foundation, Penn Museum, and Kimmel Center for the Performing Arts.
-2. Informal conversations with four Penn students/classmates indicated interest in the concept and provided initial feedback on potential use cases.
+1. Planned primary stakeholders: Bench researchers, lab technicians, graduate students, and teaching-lab instructors who can evaluate useful event categories and documentation effort.
+2. Planned purchasing stakeholders: Principal investigators, lab managers, department administrators, and shared-facility managers who can assess cost and deployment needs.
+3. Planned operational stakeholders: Institutional IT and data-governance staff who can advise on access, storage, recording policies, and cloud use.
+4. Interviews should validate camera placement, pipette/tube visibility, acceptable recording practices, sample identification, and the value of automated timelines. No completed interviews or commitments specific to this lab-recorder concept have been documented.
 
 ### System-Level Diagrams
 
-![System-Level Diagrams](systemdiagram.png)
+```mermaid
+flowchart LR
+    subgraph Device[Attachable lab recorder]
+        Camera[External camera] --> Vision[Local vision processing: hardware to validate]
+        Vision --> MCU[XIAO nRF52840: session control and event logging]
+        Mic[External microphone or Sense onboard PDM microphone] --> MCU
+        Button[Start-stop and step-marker button] --> MCU
+        MCU --> LED[NeoPixel status]
+        MCU --> SD[External microSD module: events and bounded media]
+    end
+    MCU <-->|BLE: controls, status, events| Companion[Phone or computer]
+    SD -->|SD reader: bulk media import| Companion
+    Companion <-->|Internet| Cloud[Cloud transcription and protocol analysis]
+    Companion --> Record[Researcher review and experiment record]
+```
 
 The system consists of three primary components:
 
-1. **Visitor phone**
-   - Uses NFC to activate Museum Mode.
-   - Applies venue-defined phone restrictions while preserving essential functions.
-   - Receives saved exhibit information for post-visit exploration.
-
-2. **Screenless handheld device**
-   - Contains a BLE-capable MCU running Zephyr.
-   - Continuously scans for exhibit BLE beacons.
-   - Determines the nearest exhibit using received BLE signal information.
-   - Accepts physical button input from the visitor.
-   - Stores selected Exhibit_IDs during the visit.
-   - Transfers saved exhibit information for later access.
-
-3. **Exhibit BLE beacons**
-   - Installed near individual artworks or exhibit zones.
-   - Periodically broadcast a unique Exhibit_ID.
-   - Allow the handheld device to determine which exhibit the visitor is currently near.
+1. **Attachable lab recorder**
+   - Uses a XIAO nRF52840 controller with BLE; Zephyr is the proposed firmware platform.
+   - Requires an external camera or camera/vision module. Direct nRF52840 inference versus an additional local vision processor remains an engineering decision to validate.
+   - Captures voice notes using an external microphone, or the onboard PDM microphone if the Sense variant is used.
+   - Accepts button input, displays device state, and stores timestamped events and bounded media through an external microSD module.
+   - Maintains short feature histories for action classification rather than requiring full-resolution video sequences in RAM.
+2. **Companion phone or computer**
+   - Configures experiment, researcher, sample, and protocol identifiers and synchronizes session time.
+   - Receives BLE event notifications and acknowledges stored records for reliable reconnection.
+   - Imports media from the microSD card for the initial bulk-transfer workflow. A USB transfer implementation is a possible later addition; continuous raw media streaming over BLE is outside the initial scope.
+   - Uploads selected recordings, displays transcripts and inferred events, and captures researcher corrections.
+3. **Cloud processing and experiment records**
+   - Transcribes uploaded verbal notes and compares the event timeline with the selected protocol.
+   - Retains links among events, media, samples, protocol steps, and researcher corrections.
+   - Provides results for review rather than treating inferred movement as proof of protocol compliance.
 
 ### Security Requirements Specification
 
 ##### Overview
 
-The security system shall ensure that museum devices and exhibit identifiers used by the system can be trusted, that visitor interactions cannot be modified or spoofed during communication, and that only authorized firmware is executed on managed devices.
+The security system shall restrict access to experiment recordings and device controls, protect data during transfer and storage, and preserve the provenance of model predictions and researcher corrections. Recording must be deliberate and visibly indicated.
 
 ##### Definitions / Abbreviations
 
-N/A at the moment.
+**BLE:** Bluetooth Low Energy, used for communication between the recorder and its companion device.
+
+**Authorized companion:** A phone or computer permitted to control a recorder and access its experiment records.
+
+**Provenance:** Information identifying the source of a record, such as a button press, model prediction, verbal note, or researcher correction.
 
 ##### Functionality
 
 | ID | Description |
 |----|-------------|
-| SEC-01 | The handheld device shall accept exhibit identification data only from valid participating exhibit beacons. |
-| SEC-02 | The system shall reject exhibit or device messages that have been modified, corrupted, or cannot be verified as authentic. |
-| SEC-03 | The system shall protect saved visitor exhibit selections from unauthorized modification during storage or transfer. |
-| SEC-04 | The handheld device shall accept only verified firmware updates from an authorized source. |
+| SEC-01 | The recorder shall restrict recording controls and experiment-data access to authorized companion devices using authenticated pairing and encrypted BLE communication. |
+| SEC-02 | The system shall use authenticated, encrypted cloud connections and detect corrupted or incomplete transferred records. |
+| SEC-03 | The system shall define and implement access, retention, deletion, and storage-protection policies for local media and cloud records before deployment. |
+| SEC-04 | The recorder shall accept only verified firmware updates from an authorized source. |
+| SEC-05 | The recorder shall require deliberate session start/stop input and visibly indicate when recording is active. |
+| SEC-06 | The system shall preserve original predictions and their provenance alongside researcher corrections. |
 
 ### Hardware Requirements Specification
 
 ##### Overview
 
-The hardware shall provide the processing, wireless communication, physical input, storage, and power required for a visitor to interact with nearby exhibits using a screenless handheld device.
+The hardware shall provide BLE communication, physical controls, status indication, audio capture, camera input, local storage, and power for an affordable, attachable lab recorder. The selected controller is the XIAO nRF52840; external camera and storage hardware are required. The exact standard/Sense variant and vision-processing hardware must be confirmed before finalizing the BOM.
+
+| Planned item | Purpose and selection notes |
+|--------------|-----------------------------|
+| XIAO nRF52840 development board | BLE controller for session management, event logging, and lightweight processing. Use Sense-specific peripherals only if that variant is installed. |
+| External camera or camera/vision module — to be selected | Capture lab movements; confirm interface, driver support, buffering, and whether local inference requires its own processor. OV2640/OV3660 modules from the earlier ESP32-S3 concept are not included with this board or assumed directly compatible. |
+| PDM digital microphone | External on the standard board; included on the Sense variant. |
+| External microSD interface module | Provide compatible card access; the XIAO nRF52840 has no onboard microSD slot. |
+| 32 GB microSDHC card, Class 10, with SD adapter | Store events and bounded audio/video recordings; verify filesystem and driver compatibility. |
+| Tactile push button | Start/stop recording and mark protocol steps using distinct press gestures. |
+| NeoPixel Mini Button PCB — pack of 5 | Use one pixel to indicate ready, recording, synchronization, and error states. |
+| 3D-printed enclosure | Provide attachment and camera/microphone openings; adapt mechanical files for the selected nRF52840 board and added modules. |
+| Power supply — to be selected | Begin with USB bench power; select a battery after measuring the complete system's power consumption. |
 
 ##### Definitions / Abbreviations
 
-**Exhibit beacon:** A BLE device installed near an artwork or exhibit that periodically broadcasts an identifier associated with that exhibit.
+**XIAO nRF52840:** The selected BLE-capable microcontroller board; it is distinct from the XIAO ESP32-S3 Sense.
+
+**Sense variant:** The nRF52840 board variant with an onboard PDM microphone and six-axis IMU, but no onboard camera.
+
+**Edge processing:** Computation performed locally on the recorder or an attached vision processor before compact events are transferred to the companion.
 
 ##### Functionality
 
 | ID | Description |
 |----|-------------|
-| HRS-01 | The handheld device shall include a BLE-capable microcontroller capable of running Zephyr and scanning for nearby exhibit beacons. |
-| HRS-02 | The handheld device shall include a power source sufficient to operate for at least one full museum operating day between charges or battery replacements. |
-| HRS-03 | The handheld device shall include at least one physical input that allows a visitor to save or otherwise interact with the currently detected exhibit without using a screen. |
-| HRS-04 | The handheld device shall include nonvolatile storage sufficient to retain visitor exhibit selections during a museum visit and support required firmware updates. |
+| HRS-01 | The recorder shall use the XIAO nRF52840 as its BLE controller, with firmware and pin assignments validated for the selected board variant. |
+| HRS-02 | The recorder shall include a compatible external camera or camera/vision module; the capture and inference design shall be selected through memory and latency measurements. |
+| HRS-03 | The recorder shall include a microphone for verbal notes, external for the standard board or onboard for the Sense variant. |
+| HRS-04 | The recorder shall include an external microSD interface and 32 GB card for event storage and bounded media buffering. |
+| HRS-05 | The recorder shall include a tactile button and NeoPixel for recording controls, protocol-step marking, and visible device state. |
+| HRS-06 | The enclosure shall support stable attachment with an unobstructed camera view and microphone opening. |
+| HRS-07 | The team shall measure power, thermal behavior, and achievable recording runtime with camera, audio, storage, and BLE operating together before specifying a battery-life claim. |
 
 ### Software Requirements Specification
 
 ##### Overview
 
-The software shall identify the exhibit nearest to a visitor, process interactions performed through the screenless handheld device, maintain a record of selected exhibits, and coordinate Museum Mode on the visitor's phone.
+The software shall manage experiment sessions, capture verbal notes and manual step markers, and evaluate broad hand and object movements over short time windows. It shall synchronize compact records over BLE and support cloud transcription and protocol analysis through a companion phone or computer.
+
+For this controller, the recommended starting sample is [Zephyr's Bluetooth Peripheral sample](https://github.com/zephyrproject-rtos/zephyr/blob/main/samples/bluetooth/peripheral/README.rst), using the configuration described in the [XIAO BLE board documentation](https://docs.zephyrproject.org/latest/boards/seeed/xiao_ble/doc/index.html). Establish BLE connectivity and button-generated events first, then add storage, audio, and the selected camera subsystem. The earlier ESP32 CameraWebServer and ESP-IDF examples do not target the nRF52840.
+
+The vision prototype should first distinguish activity from inactivity, then evaluate hand/pipette detection and coarse tracking. A rolling two-to-three-second history of object positions and motion features can feed a state machine or small temporal classifier. Evaluate 160 × 160 inputs before 224 × 224, reducing resolution or using an attached vision processor if necessary. These are experimental targets, not demonstrated nRF52840 capabilities.
 
 ##### Users
 
-Museum visitors and museum staff/administrators.
+Bench researchers, laboratory technicians, students, instructors, and lab managers. Researchers review and correct inferred events and transcripts before using them as final experiment documentation.
 
 ##### Definitions / Abbreviations
 
-**Museum Mode:** The state in which a museum-defined phone-use profile is active.
+**Session_ID:** A unique identifier linking an experiment's events, recordings, researcher, samples, and protocol version.
 
-**Exhibit_ID:** A unique identifier associated with an artwork or exhibit and broadcast by its BLE beacon.
+**Sample_ID:** An identifier entered through the companion interface or confirmed from a verbal note; automatic visual reading of sample labels is outside the initial scope.
+
+**Event:** A timestamped observation or interaction, including an inferred movement, inactivity period, manual protocol-step marker, or researcher correction.
+
+**Temporal classification:** Identifying an action from changes across multiple observations over time.
+
+**Unknown state:** An explicit result used when evidence is insufficient to assign an action confidently.
 
 ##### Functionality
 
 | ID | Description |
 |----|-------------|
-| SRS-01 | The handheld device shall scan for participating BLE exhibit beacons and determine the visitor's current exhibit based on nearby beacon signals. |
-| SRS-02 | The handheld device shall associate a visitor's physical input with the currently detected Exhibit_ID and store the resulting interaction for later retrieval. |
-| SRS-03 | The system shall make exhibits saved using the handheld device available to the visitor for post-visit exploration. |
-| SRS-04 | The phone software shall activate Museum Mode following the configured NFC entry interaction and restore normal phone access when the museum experience ends. |
+| SRS-01 | The firmware shall support explicit session start/stop and manual protocol-step markers, with debounced button input and corresponding NeoPixel states. |
+| SRS-02 | The system shall associate each session with experiment, researcher, device, sample, and protocol/version identifiers. |
+| SRS-03 | The local vision subsystem shall target a few analyzed frames per second at 160 × 160 or 224 × 224 model inputs, with actual resolution, throughput, and peak memory measured on the selected hardware. |
+| SRS-04 | The local vision subsystem shall evaluate activity/inactivity, hand and pipette movement, and tube handling over short time windows, reporting uncertain observations as unknown and pipetting-like motion as an inference. |
+| SRS-05 | Each event shall include a unique event ID, session ID, device-relative timestamp, synchronized wall-clock time when available, event type, source, and applicable confidence, protocol-step, and media references. |
+| SRS-06 | The recorder shall capture voice notes and bounded media files, report capture or storage errors, and avoid silently overwriting unsynchronized experiment records. |
+| SRS-07 | BLE shall carry session commands, status, time synchronization, and compact events. Local logging shall continue through disconnection within storage limits, with acknowledgments and duplicate detection on reconnection. |
+| SRS-08 | The companion shall support media import from microSD and authorized cloud upload; BLE event synchronization shall not be treated as a completed audio/video upload. |
+| SRS-09 | Cloud processing shall generate transcripts and protocol-related observations for researcher review, preserving corrections and links to source records. |
+| SRS-10 | Validation shall measure missed actions, false positives, tracking failures, end-to-end latency, audio continuity, and concurrent SD/BLE performance using labeled lab sessions with varied lighting, gloves, and occlusion. |
