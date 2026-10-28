@@ -24,7 +24,7 @@ The proposed system uses local edge processing to identify broad hand and object
 
 The vision design targets 160 × 160 or 224 × 224 model inputs at a few analyzed frames per second. A lightweight detector would locate relevant objects, while a short history of positions, motion features, and confidence scores would support coarse tracking and action classification over approximately two to three seconds. Recognizing a pipetting-like movement does not establish that liquid was transferred or that a particular volume was dispensed. An unknown state and researcher corrections are part of the intended workflow.
 
-**Hardware feasibility:** The XIAO nRF52840 has a 64 MHz Cortex-M4F processor and 256 KB RAM. It does not include the ESP32-S3 Sense's camera, microSD slot, Wi-Fi, or 8 MB PSRAM. The nRF52840 Sense variant adds a PDM microphone and IMU; the standard nRF52840 needs an external microphone. Both require additional camera hardware. These distinctions are documented in [Seeed's XIAO nRF52840 guide](https://wiki.seeedstudio.com/XIAO_BLE/). Earlier ESP32-S3 vision expectations do not establish performance on this board. The camera interface, model size, resolution, and simultaneous audio/BLE/storage workload must be validated; a separate local vision processor may be needed to meet the original vision targets.
+**Hardware feasibility:** The XIAO nRF52840 has a 64 MHz Cortex-M4F processor and 256 KB RAM. The nRF52840 Sense variant adds a PDM microphone and IMU; the standard nRF52840 needs an external microphone. Both require additional camera hardware. These distinctions are documented in [Seeed's XIAO nRF52840 guide](https://wiki.seeedstudio.com/XIAO_BLE/). Earlier ESP32-S3 vision expectations do not establish performance on this board. The camera interface, model size, resolution, and simultaneous audio/BLE/storage workload must be validated; a separate local vision processor may be needed to meet the original vision targets.
 
 The project is at the concept/prototype-planning stage. Action-recognition accuracy, sustained frame rate, power consumption, and battery runtime have not yet been measured.
 
@@ -157,7 +157,7 @@ The hardware shall provide BLE communication, physical controls, status indicati
 | Planned item | Purpose and selection notes |
 |--------------|-----------------------------|
 | XIAO nRF52840 development board | BLE controller for session management, event logging, and lightweight processing. Use Sense-specific peripherals only if that variant is installed. |
-| External camera or camera/vision module — to be selected | Capture lab movements; confirm interface, driver support, buffering, and whether local inference requires its own processor. OV2640/OV3660 modules from the earlier ESP32-S3 concept are not included with this board or assumed directly compatible. |
+| External camera or camera/vision module — to be selected | Capture lab movements; confirm interface, driver support, buffering, and whether local inference requires its own processor. 
 | PDM digital microphone | External on the standard board; included on the Sense variant. |
 | External microSD interface module | Provide compatible card access; the XIAO nRF52840 has no onboard microSD slot. |
 | 32 GB microSDHC card, Class 10, with SD adapter | Store events and bounded audio/video recordings; verify filesystem and driver compatibility. |
@@ -165,14 +165,6 @@ The hardware shall provide BLE communication, physical controls, status indicati
 | NeoPixel Mini Button PCB — pack of 5 | Use one pixel to indicate ready, recording, synchronization, and error states. |
 | 3D-printed enclosure | Provide attachment and camera/microphone openings; adapt mechanical files for the selected nRF52840 board and added modules. |
 | Power supply — to be selected | Begin with USB bench power; select a battery after measuring the complete system's power consumption. |
-
-##### Definitions / Abbreviations
-
-**XIAO nRF52840:** The selected BLE-capable microcontroller board; it is distinct from the XIAO ESP32-S3 Sense.
-
-**Sense variant:** The nRF52840 board variant with an onboard PDM microphone and six-axis IMU, but no onboard camera.
-
-**Edge processing:** Computation performed locally on the recorder or an attached vision processor before compact events are transferred to the companion.
 
 ##### Functionality
 
@@ -192,7 +184,7 @@ The hardware shall provide BLE communication, physical controls, status indicati
 
 The software shall manage experiment sessions, capture verbal notes and manual step markers, and evaluate broad hand and object movements over short time windows. It shall synchronize compact records over BLE and support cloud transcription and protocol analysis through a companion phone or computer.
 
-For this controller, the recommended starting sample is [Zephyr's Bluetooth Peripheral sample](https://github.com/zephyrproject-rtos/zephyr/blob/main/samples/bluetooth/peripheral/README.rst), using the configuration described in the [XIAO BLE board documentation](https://docs.zephyrproject.org/latest/boards/seeed/xiao_ble/doc/index.html). Establish BLE connectivity and button-generated events first, then add storage, audio, and the selected camera subsystem. The earlier ESP32 CameraWebServer and ESP-IDF examples do not target the nRF52840.
+For this controller, the recommended starting sample is [Zephyr's Bluetooth Peripheral sample](https://github.com/zephyrproject-rtos/zephyr/blob/main/samples/bluetooth/peripheral/README.rst), using the configuration described in the [XIAO BLE board documentation](https://docs.zephyrproject.org/latest/boards/seeed/xiao_ble/doc/index.html). Establish BLE connectivity and button-generated events first, then add storage, audio, and the selected camera subsystem. 
 
 The vision prototype should first distinguish activity from inactivity, then evaluate hand/pipette detection and coarse tracking. A rolling two-to-three-second history of object positions and motion features can feed a state machine or small temporal classifier. Evaluate 160 × 160 inputs before 224 × 224, reducing resolution or using an attached vision processor if necessary. These are experimental targets, not demonstrated nRF52840 capabilities.
 
