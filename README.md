@@ -1,5 +1,7 @@
 # ESE5180: IoT Venture — Lab Action Recorder
 
+> **Wireless demo hardware update:** The demo uses the **Seeed Studio XIAO ESP32-S3 Sense**, running Zephyr, with timestamped simulated experiment events and signed MCUboot FOTA over BLE to a phone/computer (version 1 to version 2 BLE update demonstrated; failure-path validation remains). See [wireless-demo setup and event format](wireless-demo/README.rst). Earlier nRF52840 planning sections below have not yet been reconciled with this hardware choice.
+
 **Team Number:** 9
 
 **Team Name:** ILA
@@ -218,3 +220,11 @@ Bench researchers, laboratory technicians, students, instructors, and lab manage
 | SRS-08 | The companion shall support media import from microSD and authorized cloud upload; BLE event synchronization shall not be treated as a completed audio/video upload. |
 | SRS-09 | Cloud processing shall generate transcripts and protocol-related observations for researcher review, preserving corrections and links to source records. |
 | SRS-10 | Validation shall measure missed actions, false positives, tracking failures, end-to-end latency, audio continuity, and concurrent SD/BLE performance using labeled lab sessions with varied lighting, gloves, and occlusion. |
+
+## Wireless demo and signed firmware updates (section 3.5)
+
+See [build, boot process, flash layout, and phone update instructions](wireless-demo/README.rst)
+for measured sizes, configuration, and update procedures.
+The application uses the ESP32-S3 Sense, not the nRF52840 described in earlier planning sections.
+Firmware v1 and v2 build and verify locally; a phone-based update to v2 has been observed.
+Hardware signature rejection and unconfirmed-update rollback remain to be demonstrated. Private signing keys are excluded from Git.

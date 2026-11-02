@@ -1,3 +1,4 @@
+#if 0 /* Original Zephyr peripheral example: disabled, retained for reference. */
 /* main.c - Application main entry point */
 
 /*
@@ -449,4 +450,159 @@ int main(void)
 		}
 	}
 	return 0;
+}
+
+#endif /* Original sample */
+
+/* LabLens Team 9: simulated experiment markers over BLE.
+ * Derived from Zephyr samples/bluetooth/peripheral; original retained above.
+ */
+#include <errno.h>
+#include <zephyr/kernel.h>
+#include <zephyr/settings/settings.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/printk.h>
+#include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/bluetooth/conn.h>
+#include <zephyr/bluetooth/gatt.h>
+#include <zephyr/bluetooth/hci.h>
+#include <zephyr/bluetooth/uuid.h>
+
+#include <zephyr/dfu/mcuboot.h>
+#include <zephyr/mgmt/mcumgr/transport/smp_bt.h>
+#define LABLENS_FW_VERSION CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION
+
+#define LABLENS_SERVICE_VAL \
+ BT_UUID_128_ENCODE(0x83177c5a, 0x4806, 0x4f5a, 0xaabc, 0x9089812d0001)
+static const struct bt_uuid_128 service_uuid = BT_UUID_INIT_128(LABLENS_SERVICE_VAL);
+static const struct bt_uuid_128 event_uuid = BT_UUID_INIT_128(
+ BT_UUID_128_ENCODE(0x83177c5a, 0x4806, 0x4f5a, 0xaabc, 0x9089812d0002));
+
+static const struct bt_uuid_128 version_uuid = BT_UUID_INIT_128(
+ BT_UUID_128_ENCODE(0x83177c5a, 0x4806, 0x4f5a, 0xaabc, 0x9089812d0003));
+static ssize_t read_version(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+                           void *buf, uint16_t len, uint16_t offset)
+{
+ return bt_gatt_attr_read(conn, attr, buf, len, offset,
+                          LABLENS_FW_VERSION, sizeof(LABLENS_FW_VERSION) - 1);
+}
+
+/* Notify-only: subscribing requires an encrypted connection.
+ * Encryption is not an application-level authorization policy.
+ */
+BT_GATT_SERVICE_DEFINE(lablens_svc,
+ BT_GATT_PRIMARY_SERVICE(&service_uuid),
+ BT_GATT_CHARACTERISTIC(&event_uuid.uuid, BT_GATT_CHRC_NOTIFY,
+                        BT_GATT_PERM_NONE, NULL, NULL, NULL),
+ BT_GATT_CCC(NULL, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
+ BT_GATT_CUD("LabLens simulated step event", BT_GATT_PERM_READ),
+ BT_GATT_CHARACTERISTIC(&version_uuid.uuid, BT_GATT_CHRC_READ,
+                        BT_GATT_PERM_READ, read_version, NULL, NULL),
+ BT_GATT_CUD("LabLens firmware version", BT_GATT_PERM_READ)
+);
+
+static const struct bt_data ad[] = {
+ BT_DATA_BYTES(BT_DATA_FLAGS, BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR),
+ /* Advertise management service for update clients; discover LabLens after
+  * connection. Both UUIDs would exceed the legacy advertising size limit.
+  */
+ BT_DATA_BYTES(BT_DATA_UUID128_ALL, SMP_BT_SVC_UUID_VAL),
+};
+static const struct bt_data sd[] = {
+ BT_DATA(BT_DATA_NAME_COMPLETE, CONFIG_BT_DEVICE_NAME,
+         sizeof(CONFIG_BT_DEVICE_NAME) - 1),
+};
+
+static void connected(struct bt_conn *conn, uint8_t err)
+{
+ if (err) {
+  printk("Connection failed: 0x%02x\n", err);
+ } else {
+  printk("Connected; pair and subscribe to LabLens events\n");
+ }
+}
+static void disconnected(struct bt_conn *conn, uint8_t reason)
+{
+ printk("Disconnected: 0x%02x\n", reason);
+}
+BT_CONN_CB_DEFINE(conn_callbacks) = {
+ .connected = connected,
+ .disconnected = disconnected,
+};
+static void passkey_display(struct bt_conn *conn, unsigned int passkey)
+{
+ printk("Pairing passkey: %06u\n", passkey);
+}
+static void pairing_cancel(struct bt_conn *conn)
+{
+ printk("Pairing cancelled\n");
+}
+static struct bt_conn_auth_cb auth_cb = {
+ .passkey_display = passkey_display,
+ .cancel = pairing_cancel,
+};
+
+int main(void)
+{
+ int err;
+ uint32_t sequence = 0;
+ const struct bt_gatt_attr *event_attr;
+
+ err = bt_conn_auth_cb_register(&auth_cb);
+ if (err) {
+  printk("Authentication callback failed: %d\n", err);
+  return 0;
+ }
+ err = bt_enable(NULL);
+ if (err) {
+  printk("Bluetooth initialization failed: %d\n", err);
+  return 0;
+ }
+ err = settings_load();
+ if (err) {
+  printk("Settings load failed: %d\n", err);
+  return 0;
+ }
+ event_attr = bt_gatt_find_by_uuid(lablens_svc.attrs,
+                                 lablens_svc.attr_count, &event_uuid.uuid);
+ if (!event_attr) {
+  printk("Event characteristic not found\n");
+  return 0;
+ }
+ err = bt_le_adv_start(BT_LE_ADV_CONN_FAST_1, ad, ARRAY_SIZE(ad),
+                       sd, ARRAY_SIZE(sd));
+ if (err) {
+  printk("Advertising failed: %d\n", err);
+  return 0;
+ }
+ printk("LabLens firmware %s advertising: %s\n", LABLENS_FW_VERSION, CONFIG_BT_DEVICE_NAME);
+ printk("Image confirmed: %s\n", boot_is_img_confirmed() ? "yes" : "no");
+ /* Operator confirms a test update via MCUmgr after checking BLE events.
+  * No automatic confirmation: an unconfirmed image reverts on next reset.
+  */
+ printk("SIMULATION: a protocol-step marker every 3 seconds; uptime is not wall time\n");
+
+ while (1) {
+  uint8_t event[16];
+  k_sleep(K_SECONDS(3));
+  uint64_t uptime_ms = (uint64_t)k_uptime_get();
+  uint16_t step = (uint16_t)(sequence % 10 + 1);
+  ++sequence;
+  /* Explicit serialization avoids C structure padding and endianness issues.
+   * Bytes: sequence LE32, uptime LE64, type u8, source u8, step LE16.
+   */
+  sys_put_le32(sequence, event);
+  sys_put_le64(uptime_ms, event + 4);
+  event[12] = 1; /* Protocol-step marker. */
+  event[13] = 1; /* Simulated timer source, not a detected lab action. */
+  sys_put_le16(step, event + 14);
+  err = bt_gatt_notify(NULL, event_attr, event, sizeof(event));
+  printk("Firmware %s confirmed=%d\n", LABLENS_FW_VERSION, boot_is_img_confirmed());
+  printk("SIMULATED event=%u uptime=%llu ms step=%u notify=%d\n",
+         sequence, (unsigned long long)uptime_ms, step, err);
+  /* Events continue while disconnected. This demo has no queue or replay.
+   * A return of zero queues notifications; it does not prove phone storage.
+   */
+ }
+ return 0;
 }
