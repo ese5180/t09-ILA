@@ -1,3 +1,217 @@
-LabLens Team 9: Wireless Demo 
-=============================
+LabLens Team 9: Wireless Demo and Signed BLE FOTA
+================================================
 
+This Zephyr project targets **XIAO ESP32-S3 Sense**:
+``xiao_esp32s3/esp32s3/procpu/sense``. It sends simulated experiment-step
+notifications every three seconds and receives signed firmware updates over BLE.
+Camera capture, microphone recording, action recognition, and physical experiment
+buttons are not implemented by this wireless milestone.
+
+Build and initial installation
+------------------------------
+
+Prerequisites: a Zephyr workspace with its Python virtual environment, CMake,
+Ninja, and Zephyr SDK 1.0.1 including the Xtensa ESP32-S3 toolchain. The original
+team dependency revisions are in ``west-lock.yml``; the installed Windows
+dependency snapshot is in ``west-windows-lock.yml``. For a fresh workspace, use
+the chosen file as a local west manifest, run ``west update``, install the requirements
+from Zephyr and MCUboot, and run ``west blobs fetch hal_espressif``. Do not
+reinitialize or replace an existing teammate workspace.
+
+Windows PowerShell, from the repository root::
+
+   . .\wireless-demo\tools\env.ps1 -Port COM20
+   west build --pristine -b xiao_esp32s3/esp32s3/procpu/sense wireless-demo
+   west flash
+
+Dot-source ``env.ps1`` once in each new terminal. It selects the workspace Python,
+SDK, USB port, and enables sysbuild through an ignored local configuration copy.
+It does not change other terminals' west defaults. Set ZEPHYR_BASE and
+ZEPHYR_SDK_INSTALL_DIR before sourcing if your installation is elsewhere. Replace
+COM20 if Windows assigns a different port. Close serial monitors before flashing.
+The ordinary build uses the repository-root ``build`` directory, generates a
+private signing key if missing, and builds MCUboot plus signed firmware v1.
+``west flash`` installs both images. No eFuses are changed.
+
+To prepare separate baseline and update artifacts, optional helpers are provided::
+
+   .\wireless-demo\tools\demo.ps1 build -Version 1
+   .\wireless-demo\tools\demo.ps1 verify -Version 1
+   .\wireless-demo\tools\demo.ps1 build -Version 2
+   .\wireless-demo\tools\demo.ps1 verify -Version 2
+   .\wireless-demo\tools\demo.ps1 ports
+
+Close serial monitors and replace COM20 with the detected XIAO USB port::
+
+   .\wireless-demo\tools\demo.ps1 flash -Version 1 -Port COM20
+   .\wireless-demo\tools\demo.ps1 monitor -Port COM20
+
+Exit the monitor with Ctrl+]. The helper's flash action uses the selected version's
+explicit sysbuild directory. Add
+``-Pristine`` to a build only to deliberately regenerate that version's directory.
+
+On macOS/Linux, activate the workspace's .venv, set ZEPHYR_BASE, and use
+``python wireless-demo/tools/demo.py ACTION --version N``. For flash or monitor,
+add ``--port /dev/cu.usbmodem...``. The Python helper selects .venv/Scripts on
+Windows and .venv/bin elsewhere. It uses the selected workspace's Python for west.
+
+Signing and output files
+------------------------
+
+``keygen`` creates a unique ECDSA-P256 key in ``.keys/lablens-signing.pem`` and
+never overwrites an existing key. Keep a private backup. The installed bootloader
+and all later updates must trust the same key. Teammates using separate keys must
+install their matching bootloader first. Do not commit keys or send them to the
+phone. POSIX chmod alone does not establish a private Windows ACL.
+
+Helper builds are in ``build-fota-v1`` and ``build-fota-v2``. Verification checks the
+signature and writes measured binary lengths and source revisions to ignored
+``artifacts/build-vN.json``. Version 2 verification also prepares:
+
+* ``artifacts/lablens-v2-signed.bin``: phone update file.
+* ``artifacts/lablens-v2-INVALID-SIGNATURE.bin``: negative test fixture; only the
+  signature is altered, leaving the payload and stored hash unchanged.
+
+Builds, artifacts and keys are Git-ignored. Do not use an old notification-only
+build or publicly known MCUboot example keys.
+
+Wireless demonstration
+-----------------------
+
+1. Open the serial monitor. Scan for **T9-ILA-Demo Device 1** in nRF Connect for
+   Mobile, connect, and enter the six-digit passkey printed by the board.
+2. Read firmware version as UTF-8 and subscribe to the event characteristic.
+   Confirm that new events arrive; connecting alone does not subscribe.
+3. Disconnect the scanner app. Transfer the signed v2 binary to phone Files and
+   connect using **nRF Connect Device Manager** (MCUmgr, not legacy Nordic DFU).
+4. Read image state and confirm the working v1 baseline. Upload v2 using Test Only,
+   mark the candidate Test if needed, then reset once. Upload alone is not activation.
+5. Reconnect, read active v2, and check event notifications. To keep v2, confirm the
+   active image, read back confirmed state, reset, and verify v2 persists.
+
+USB can remain attached for power and logs; v2 must arrive over BLE for the FOTA
+checkoff. Do not USB-flash v2 to demonstrate wireless delivery. App labels vary;
+the operations are upload, read, test, reset and confirm.
+
+Custom GATT interfaces:
+
+* Service: ``83177c5a-4806-4f5a-aabc-9089812d0001``.
+* Event notification: ``83177c5a-4806-4f5a-aabc-9089812d0002``.
+* Version read: ``83177c5a-4806-4f5a-aabc-9089812d0003``.
+
+Events contain 16 bytes: sequence LE32 (0-3), uptime-ms LE64 (4-11), type=1
+(12), simulated timer source=1 (13), step LE16 (14-15, cycles 1-10). Uptime resets
+on reboot; events are not persisted or replayed. A successful notification API
+return means queued, not proof of phone receipt. The advertised UUID is MCUmgr;
+the custom LabLens service is discovered after connection.
+
+Boot process and requirement answers (3.5.1)
+--------------------------------------------
+
+::
+
+   ESP32-S3 ROM -> MCUboot -> verify primary signature/hash -> LabLens
+                                  ^
+   phone -> authenticated BLE -> running LabLens MCUmgr -> secondary flash slot
+                                  |
+                         mark TEST and reboot
+                                  v
+                 MCUboot validates candidate -> swap using move
+                                  |
+                       run new image provisionally
+                         /                       \
+             operator checks + CONFIRM      reset without confirmation
+                     |                              |
+               retain new image                 revert to old image
+
+**Who downloads?** The running application's MCUmgr service receives the image
+and writes it to flash. MCUboot validates and activates it after reboot.
+
+**Which wireless protocol, and why?** BLE is already used for product event
+notifications and works with a nearby phone without Wi-Fi provisioning. FOTA and
+experiment events use separate GATT services. This is not BLE Mesh.
+
+**Where is the image stored?** In the secondary partition of the board's external
+SPI NOR flash, not microSD or PSRAM. The XIAO's fitted 8 MiB flash is external to
+the SoC; an additional flash breakout is not needed. The board's current layout
+uses the first 4 MiB, including these regions:
+
+* MCUboot: offset 0x000000, reserved 64 KiB.
+* System: offset 0x010000, reserved 64 KiB.
+* Primary application: offset 0x020000, reserved 1,344 KiB.
+* Secondary update: offset 0x170000, reserved 1,344 KiB.
+* Settings: offset 0x3B0000, reserved 192 KiB.
+
+Other core slots and gaps remain reserved. Headers, signatures, trailers and
+swap working space reduce usable image capacity below the nominal slot size.
+
+**How large are the bootloader and application?** Use the measured Windows build
+results below and artifacts/build-vN.json. File lengths differ from partition
+reservations and RAM usage; ECDSA signature lengths may vary slightly on rebuild.
+
+* MCUboot binary: 53,824 bytes (64 KiB partition).
+* Signed v1 application: 429,402 bytes (1,344 KiB primary partition).
+* Signed v2 application: 429,403 bytes (1,344 KiB secondary partition).
+
+**What handles failures?** ECDSA-P256 signatures and image hashes protect integrity
+and authenticity. CONFIG_BOOT_VALIDATE_SLOT0 validates the primary at boot.
+Swap-using-move and deliberate manual confirmation allow unconfirmed updates to
+revert on a later reset. A valid signature does not prove correct application
+behavior. No automatic watchdog recovery or version anti-rollback policy is claimed.
+Progressive erasure reduces long upload stalls; the application requests a
+4-second BLE supervision timeout, subject to negotiation with the phone.
+
+Failure demonstration procedure
+-------------------------------
+
+* Rollback: start from confirmed v1, upload v2 as Test Only, boot once and verify
+  v2/events, do not confirm, reset again and verify v1 returns.
+* Invalid signature: from a stable baseline upload the INVALID-SIGNATURE fixture,
+  request test boot and capture MCUboot rejection plus continued valid operation.
+  Phone-side rejection alone does not prove bootloader-side rejection.
+* Interrupted upload: interrupt BLE before completion, reconnect and verify the
+  baseline still runs; retry the full upload. This does not test power loss during
+  swapping. Do not claim universal power-loss recovery from a transfer test.
+* Confirmed persistence: confirm a healthy active v2, read back state, reset and
+  verify the same version and event service remain available.
+
+The firmware intentionally does not auto-confirm. Faulty signed firmware requires
+a reset before an unconfirmed rollback; a confirmed bad image cannot use this
+pending-test revert. Authenticated BLE management and firmware signing solve
+separate problems. Hardware Secure Boot/eFuse provisioning is not part of this
+demo; physical bootloader replacement is not prevented by application signing.
+
+Validation and submission
+-------------------------
+
+Local Windows validation:
+
+* Both versioned sysbuilds completed, and both signatures verified with the local key.
+* The exact default-directory ``west build --pristine -b
+  xiao_esp32s3/esp32s3/procpu/sense wireless-demo`` followed by plain ``west flash``
+  completed successfully on COM20 after sourcing ``tools/env.ps1``.
+* The deliberately altered ECDSA signature failed local imgtool verification.
+* USB installation of MCUboot and signed v1 completed with flash hash verification.
+  Serial output reports ``Firmware 1.0.0+0 confirmed=1`` and recurring simulated events.
+* BLE event receipt and wireless upload/failure tests are not yet verified on this
+  machine: the laptop did not reliably discover the LabLens advertisement.
+  Attach the external antenna, disconnect other BLE clients, and run the phone
+  procedure above before claiming the wireless checkoff is complete.
+
+The handoff reports a successful phone-based v1-to-v2 update on another setup.
+That is separate from validation on this Windows machine. Hardware confirmation,
+rollback, signature rejection, and interruption results must be recorded as tested,
+not inferred from successful compilation. Teaching-team demonstration (3.5.2) and
+each teammate's pull/build/flash remain human checkoff steps.
+
+This implementation follows the supplied ``LabLens-Wireless-FOTA-Handoff.md``:
+ESP32-S3 Sense hardware, simulated event format, authenticated BLE MCUmgr,
+ECDSA-P256 signing, external flash slots, and manual test/confirm behavior.
+The private handoff is not copied into the repository. ``prj.conf`` implements
+the BLE/image-management side; ``sysbuild.conf`` selects MCUboot and swap using
+move; ``sysbuild/mcuboot.conf`` enables primary validation; and
+``sysbuild/CMakeLists.txt`` supplies the local key and default firmware version.
+
+References: `MCUboot design <https://docs.mcuboot.com/design.html>`_,
+`XIAO schematic <https://files.seeedstudio.com/wiki/SeeedStudio-XIAO-ESP32S3/res/XIAO_ESP32S3_SCH_v1.2.pdf>`_,
+and the pinned Zephyr/MCUboot sources in ``west-lock.yml``.

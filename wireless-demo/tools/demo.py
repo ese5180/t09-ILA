@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Minimal signed BLE-FOTA build helper. Never flashes or changes chip eFuses."""
+"""Signed BLE-FOTA build and explicit USB flash helper (no eFuse changes)."""
 import argparse
 import os
 from pathlib import Path
 import subprocess
 import sys
 import struct
+import json
 
 ROOT = Path(__file__).resolve().parents[1]
 ZEPHYR = Path(os.environ.get("ZEPHYR_BASE", Path.home() / "zephyrproject/zephyr")).resolve()
 WS = ZEPHYR.parent
-PYTHON = WS / ".venv/bin/python"
-WEST = WS / ".venv/bin/west"
+PYTHON = WS / (".venv/Scripts/python.exe" if os.name == "nt" else ".venv/bin/python")
 IMGTOOL = WS / "bootloader/mcuboot/scripts/imgtool.py"
 KEY = ROOT / ".keys/lablens-signing.pem"
 
@@ -23,11 +23,28 @@ def run(*args, check=True):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["keygen", "build", "verify"])
+    parser.add_argument("action", choices=["keygen", "build", "verify", "flash", "ports", "monitor"])
     parser.add_argument("--version", type=int, choices=[1, 2], default=1)
+    parser.add_argument("--port", help="Explicit USB serial port, e.g. COM8 or /dev/cu.usbmodem1101")
+    parser.add_argument("--pristine", action="store_true", help="Recreate only this version's build directory")
     args = parser.parse_args()
+    if not PYTHON.is_file():
+        sys.exit(f"Workspace Python not found: {PYTHON}. Set ZEPHYR_BASE to your workspace's zephyr directory.")
+    if args.action in ("flash", "monitor") and not args.port:
+        parser.error("--port is required; use the ports action to identify your board")
+    build_dir = ROOT / f"build-fota-v{args.version}"
     image = ROOT / f"build-fota-v{args.version}/wireless-demo/zephyr/zephyr.signed.bin"
-    if args.action == "keygen":
+    if args.action == "ports":
+        run(PYTHON, "-m", "serial.tools.list_ports", "-v")
+    elif args.action == "monitor":
+        run(PYTHON, "-m", "serial.tools.miniterm", args.port, "115200")
+    elif args.action == "flash":
+        if not image.is_file() or not (build_dir / "domains.yaml").is_file():
+            sys.exit("Build and verify this version first; the complete sysbuild output is required.")
+        run(PYTHON, IMGTOOL, "verify", "-k", KEY, image)
+        run(PYTHON, "-m", "west", "flash", "-d", build_dir, "--no-rebuild",
+            "--esp-device", args.port)
+    elif args.action == "keygen":
         if KEY.exists():
             print("Existing signing key retained; not overwritten.")
             return
@@ -42,15 +59,31 @@ def main():
     elif args.action == "build":
         if not KEY.is_file():
             sys.exit("Run keygen first; preserve the key for your installed bootloader.")
-        run(WEST, "build", "--sysbuild", "-b", "xiao_esp32s3/esp32s3/procpu/sense",
-            "-d", ROOT / f"build-fota-v{args.version}", ROOT, "--",
-            f'-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE="{KEY}"',
-            f"-DEXTRA_CONF_FILE={ROOT / f'version-{args.version}.conf'}")
+        pristine = ["--pristine=always"] if args.pristine else []
+        run(PYTHON, "-m", "west", "build", "--sysbuild", *pristine,
+            "-b", "xiao_esp32s3/esp32s3/procpu/sense", "-d", build_dir, ROOT, "--",
+            f'-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE="{KEY.as_posix()}"',
+            f"-DEXTRA_CONF_FILE={(ROOT / f'version-{args.version}.conf').as_posix()}")
     else:
         run(PYTHON, IMGTOOL, "verify", "-k", KEY, image)
+        artifacts = ROOT / "artifacts"
+        artifacts.mkdir(exist_ok=True)
+        bootloader = build_dir / "mcuboot/zephyr/zephyr.bin"
+        report = {
+            "board": "xiao_esp32s3/esp32s3/procpu/sense",
+            "version": args.version,
+            "bootloader_bytes": bootloader.stat().st_size,
+            "signed_application_bytes": image.stat().st_size,
+            "signature_verified_locally": True,
+            "hardware_tests": "Not established by this command",
+        }
+        for name, path in (("zephyr", ZEPHYR), ("mcuboot", IMGTOOL.parents[1])):
+            result = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"],
+                                    capture_output=True, text=True)
+            report[f"{name}_revision"] = result.stdout.strip() if result.returncode == 0 else "unknown"
+        (artifacts / f"build-v{args.version}.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(json.dumps(report, indent=2))
         if args.version == 2:
-            artifacts = ROOT / "artifacts"
-            artifacts.mkdir(exist_ok=True)
             data = image.read_bytes()
             (artifacts / "lablens-v2-signed.bin").write_bytes(data)
             # Change only the ECDSA signature TLV, retaining a valid image hash.
@@ -78,4 +111,7 @@ def main():
             print("Phone files prepared in wireless-demo/artifacts (Git-ignored).")
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except subprocess.CalledProcessError as exc:
+        sys.exit(exc.returncode)
