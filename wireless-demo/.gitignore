@@ -2,3 +2,6 @@ build*/
 .keys/
 artifacts/
 __pycache__/
+sensing.local.conf
+src/receiver_ca.local.h
+build-*.log

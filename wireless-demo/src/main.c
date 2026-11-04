@@ -472,6 +472,13 @@ int main(void)
 #include <zephyr/mgmt/mcumgr/transport/smp_bt.h>
 #define LABLENS_FW_VERSION CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION
 
+#if defined(CONFIG_WIFI)
+void lablens_wifi_start(void);
+#endif
+#if defined(CONFIG_LABLENS_SENSING)
+void lablens_sensing_start(void);
+#endif
+
 #define LABLENS_SERVICE_VAL \
  BT_UUID_128_ENCODE(0x83177c5a, 0x4806, 0x4f5a, 0xaabc, 0x9089812d0001)
 static const struct bt_uuid_128 service_uuid = BT_UUID_INIT_128(LABLENS_SERVICE_VAL);
@@ -563,6 +570,9 @@ int main(void)
   printk("Settings load failed: %d\n", err);
   return 0;
  }
+#if defined(CONFIG_WIFI)
+ lablens_wifi_start();
+#endif
  event_attr = bt_gatt_find_by_uuid(lablens_svc.attrs,
                                  lablens_svc.attr_count, &event_uuid.uuid);
  if (!event_attr) {
@@ -581,6 +591,9 @@ int main(void)
   * No automatic confirmation: an unconfirmed image reverts on next reset.
   */
  printk("SIMULATION: a protocol-step marker every 3 seconds; uptime is not wall time\n");
+#if defined(CONFIG_LABLENS_SENSING)
+ lablens_sensing_start();
+#endif
 
  while (1) {
   uint8_t event[16];

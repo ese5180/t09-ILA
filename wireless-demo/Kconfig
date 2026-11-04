@@ -1,0 +1,35 @@
+mainmenu "LabLens"
+source "Kconfig.zephyr"
+
+menuconfig LABLENS_SENSING
+ bool "Wi-Fi microphone and OV3660 camera capture"
+ depends on WIFI && VIDEO && I2S && SOC_SERIES_ESP32S3
+
+if LABLENS_SENSING
+config LABLENS_BUILD_CHECK
+ bool "Compile with dummy receiver CA for build validation only (never deploy)"
+ default n
+config LABLENS_RECEIVER_HOST
+ string "Receiver IPv4 address or DNS hostname"
+ default "192.168.1.100"
+config LABLENS_RECEIVER_PORT
+ int "Receiver port"
+ range 1 65535
+ default 8443
+config LABLENS_RECEIVER_TOKEN
+ string "Receiver bearer token (keep local configuration private)"
+ default ""
+config LABLENS_RECEIVER_TLS
+ bool "Validate receiver TLS certificate"
+ default y
+config LABLENS_ALLOW_HTTP
+ bool "Explicit isolated-LAN HTTP development mode"
+ default n
+config LABLENS_CAMERA_FPS
+ int "Target uploaded frames per second"
+ range 1 5
+ default 2
+config LABLENS_MIC_RIGHT_SLOT
+ bool "Use right PDM slot instead of left"
+ default n
+endif

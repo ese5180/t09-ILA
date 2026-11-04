@@ -1,0 +1,6 @@
+numpy>=1.26,<3
+opencv-python-headless>=4.10,<5
+faster-whisper>=1.1,<2
+# PyAV 19 removed metadata_errors, still used by faster-whisper 1.2.x.
+av>=11,<16
+cryptography>=44,<50

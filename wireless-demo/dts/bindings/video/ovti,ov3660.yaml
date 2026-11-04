@@ -1,0 +1,3 @@
+description: LabLens OV3660 fixed QVGA RGB565 DVP sensor
+compatible: "ovti,ov3660"
+include: i2c-device.yaml

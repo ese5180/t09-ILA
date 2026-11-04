@@ -16,6 +16,30 @@
 
 https://github.com/ese5180/t09-ILA
 
+## Wireless Demo
+(3.5.1)
+Boot Process 
+1. Power on / Reset
+2. ESP32-S3 ROM starts MCUboot.
+3. MCUboot checks image integrity and signature.
+4. Boot the valid application.
+
+Wireless Firmware Update (OTA)
+
+1. Phone connects via authenticated BLE to the application's MCUmgr service
+2. Firmware is uploaded to the secondary external-flash slot
+3. Mark the update for TEST.
+4. Reset the device.
+5. MCUboot validates and swaps images.
+6. The new application runs.
+
+If the new application confirms it is healthy, keep the update permanently.
+If the device resets without confirmation, MCUboot reverts to the previous application. 
+
+
+Our bootloader is 52.6 KiB. Our existing application code is 419.3 KiB. The application receives the firmware through its MCUmgr service over BLE and writes it into the secondary flash slot. BLE transports the firmware from the phone to the XIAO. BLE was chosen because it works directly with a nearby phone, and it does not require Wi-Fi network provisioning. The downloaded firmware images are stored in the secondary partition of the onboard external SPI NOR flash. \\
+If there is an invalid signature, then the MCU boot will reject it because it verifies it with the public key. If there is a corrupted firmware download, then the image hash and signature validation will detect it. 
+
 ## Concept Development
 
 ### Product Function

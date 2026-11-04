@@ -1,0 +1,38 @@
+#include <zephyr/dt-bindings/pinctrl/esp32s3-pinctrl.h>
+
+/* The Sense board in this project has OV3660, not the board DTS's OV2640. */
+&ov2640 { status = "disabled"; };
+&i2c1 {
+ ov3660: ov3660@3c {
+  compatible = "ovti,ov3660";
+  reg = <0x3c>;
+  status = "okay";
+ };
+};
+&lcd_cam_dvp {
+ source = <&ov3660>;
+ cam-clk = <16000000>;
+};
+&pinctrl {
+ lablens_pdm_pins: lablens_pdm_pins {
+  group1 {
+   /* PDM clock is the I2S RX WS output, not its standard BCLK output. */
+   pinmux = <I2S0_I_WS_GPIO42>;
+   output-enable;
+  };
+  group2 {
+   pinmux = <I2S0_I_SD_GPIO41>;
+   input-enable;
+  };
+ };
+};
+&i2s0 {
+ status = "okay";
+ pinctrl-0 = <&lablens_pdm_pins>;
+ pinctrl-names = "default";
+ /* RX channel 2 is distinct from the LCD_CAM camera RX channel. */
+ dmas = <&dma 2>;
+ dma-names = "rx";
+};
+/* No SD writes while capturing; the application uses the user LED on GPIO21. */
+&sdcard { status = "disabled"; };

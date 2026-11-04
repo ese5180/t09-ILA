@@ -1,6 +1,10 @@
 LabLens Team 9: Wireless Demo and Signed BLE FOTA
 ================================================
 
+Optional Zephyr Wi-Fi, OV3660 camera, and microphone capture implementation:
+see ``../sensing-server/README.md`` for setup, build commands, receiver controls,
+and validation limits. The default build below remains the BLE demonstration.
+
 This Zephyr project targets **XIAO ESP32-S3 Sense**:
 ``xiao_esp32s3/esp32s3/procpu/sense``. It sends simulated experiment-step
 notifications every three seconds and receives signed firmware updates over BLE.
