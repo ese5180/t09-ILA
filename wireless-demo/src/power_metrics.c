@@ -4,7 +4,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/sys_io.h>
 
-void memfault_metrics_heartbeat_collect_data(void)
+void memfault_metrics_collect_data(void)
 {
     /* USB frame numbers advance every millisecond while the host is active. */
     uint32_t before = sys_read32(USB_SERIAL_JTAG_FRAM_NUM_REG);
