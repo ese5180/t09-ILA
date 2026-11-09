@@ -241,3 +241,27 @@ Expect a verified memfault-2.0.0+0.signed.bin. Use this file in the phone BLE
 procedure above. Read back 2.0.0+0, confirm it, then repeat the lookup with
 2.0.0+0 and expect HTTP 204. The computer performs the HTTPS lookup on behalf
 of the BLE device. The signed image header supplies the upload version.
+
+Coredump collection
+-------------------
+
+On a new workstation clone the official SDK into the Zephyr workspace and pin
+the tested revision (from the repository root after sourcing env.ps1)::
+
+   git clone https://github.com/memfault/memfault-firmware-sdk "$env:ZEPHYR_BASE/../modules/lib/memfault-firmware-sdk"
+   git -C "$env:ZEPHYR_BASE/../modules/lib/memfault-firmware-sdk" checkout 65f578b3bc767ffd6cbcb0cc6828992780761b84
+   west build --pristine -b xiao_esp32s3/esp32s3/procpu/sense wireless-demo
+   west flash
+   .\wireless-demo\tools\demo.ps1 monitor -Port COM21
+
+In the board shell, run the following in order. The assert deliberately resets
+the board. Wait for the shell again before running the last command::
+
+   mflt get_device_info
+   mflt coredump_size
+   mflt test assert
+   mflt get_core
+
+Success is a stored coredump with nonzero size after reboot. Flash offset
+0x400000 reserves 128 KiB outside both MCUboot slots. Upload symbols from the
+matching build/wireless-demo/zephyr/zephyr.elf for cloud symbolication.

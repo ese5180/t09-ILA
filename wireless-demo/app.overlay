@@ -1,0 +1,10 @@
+/* The XIAO has 8 MiB. Its original partitions occupy the first 4 MiB. */
+&flash0 {
+    partitions {
+        memfault_coredump_partition: partition@400000 {
+            compatible = "zephyr,mapped-partition";
+            label = "memfault-coredump";
+            reg = <0x400000 0x20000>;
+        };
+    };
+};
