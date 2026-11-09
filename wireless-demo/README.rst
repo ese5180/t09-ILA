@@ -265,3 +265,16 @@ the board. Wait for the shell again before running the last command::
 Success is a stored coredump with nonzero size after reboot. Flash offset
 0x400000 reserves 128 KiB outside both MCUboot slots. Upload symbols from the
 matching build/wireless-demo/zephyr/zephyr.elf for cloud symbolication.
+
+Reboot reasons
+--------------
+
+In the USB shell on the running XIAO::
+
+   mflt test reboot
+   mflt get_reboot_reason
+
+Run the second command after reconnecting. Expect the SDK's user-reset reason
+after the intentional reset; repeat after 'mflt test assert' to compare its
+stored crash reason. Hardware cause and the retained application reason are
+separate values. A power cycle can discard RTC-retained software state.
