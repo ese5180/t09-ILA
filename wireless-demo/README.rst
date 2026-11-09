@@ -215,3 +215,29 @@ move; ``sysbuild/mcuboot.conf`` enables primary validation; and
 References: `MCUboot design <https://docs.mcuboot.com/design.html>`_,
 `XIAO schematic <https://files.seeedstudio.com/wiki/SeeedStudio-XIAO-ESP32S3/res/XIAO_ESP32S3_SCH_v1.2.pdf>`_,
 and the pinned Zephyr/MCUboot sources in ``west-lock.yml``.
+
+Memfault OTA and device version
+-------------------------------
+
+From the repository root in PowerShell, build the signed v2 image and install
+the host client. Set MEMFAULT_ORG, MEMFAULT_PROJECT, MEMFAULT_ORG_TOKEN and
+MEMFAULT_PROJECT_KEY in the terminal or in .keys/memfault-local.json (ignored).
+Use the project upenn-i6aa/nrf-project, hardware mp and software type zephyr-fw::
+
+   . .\wireless-demo\tools\env.ps1
+   .\wireless-demo\tools\demo.ps1 build -Version 2
+   .\wireless-demo\tools\demo.ps1 verify -Version 2
+   python -m venv wireless-demo/artifacts/memfault-env
+   $mf = ".\wireless-demo\artifacts\memfault-env\Scripts\python.exe"
+   & $mf -m pip install memfault-cli==1.12.1
+   & $mf wireless-demo/tools/releases.py upload wireless-demo/artifacts/lablens-v2-signed.bin
+
+In Fleet > Cohorts, assign the demonstration XIAO to a test cohort and target
+the uploaded release there. Use its reported serial and running version::
+
+   & $mf wireless-demo/tools/releases.py fetch DEVICE_SERIAL 1.0.0+0
+
+Expect a verified memfault-2.0.0+0.signed.bin. Use this file in the phone BLE
+procedure above. Read back 2.0.0+0, confirm it, then repeat the lookup with
+2.0.0+0 and expect HTTP 204. The computer performs the HTTPS lookup on behalf
+of the BLE device. The signed image header supplies the upload version.
