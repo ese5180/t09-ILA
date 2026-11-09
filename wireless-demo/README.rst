@@ -18,6 +18,9 @@ the chosen file as a local west manifest, run ``west update``, install the requi
 from Zephyr and MCUboot, and run ``west blobs fetch hal_espressif``. Do not
 reinitialize or replace an existing teammate workspace.
 
+The diagnostic build also requires the public Memfault SDK. Install the pinned
+revision once using the commands in "Coredump collection" below before building.
+
 Windows PowerShell, from the repository root::
 
    . .\wireless-demo\tools\env.ps1 -Port COM20
@@ -150,8 +153,8 @@ results below and artifacts/build-vN.json. File lengths differ from partition
 reservations and RAM usage; ECDSA signature lengths may vary slightly on rebuild.
 
 * MCUboot binary: 53,824 bytes (64 KiB partition).
-* Signed v1 application: 429,402 bytes (1,344 KiB primary partition).
-* Signed v2 application: 429,403 bytes (1,344 KiB secondary partition).
+* Signed diagnostic v1 application: 443,930 bytes (1,344 KiB primary partition).
+* Signed diagnostic v2 application: 443,930 bytes (1,344 KiB secondary partition).
 
 **What handles failures?** ECDSA-P256 signatures and image hashes protect integrity
 and authenticity. CONFIG_BOOT_VALIDATE_SLOT0 validates the primary at boot.
@@ -193,10 +196,9 @@ Local Windows validation:
 * The deliberately altered ECDSA signature failed local imgtool verification.
 * USB installation of MCUboot and signed v1 completed with flash hash verification.
   Serial output reports ``Firmware 1.0.0+0 confirmed=1`` and recurring simulated events.
-* BLE event receipt and wireless upload/failure tests are not yet verified on this
-  machine: the laptop did not reliably discover the LabLens advertisement.
-  Attach the external antenna, disconnect other BLE clients, and run the phone
-  procedure above before claiming the wireless checkoff is complete.
+* With the antenna connected, the Windows client paired to the COM21 XIAO,
+  received consecutive BLE events, uploaded the signed v2 over the existing
+  MCUmgr service, and observed active v2 followed by an unconfirmed rollback.
 
 The handoff reports a successful phone-based v1-to-v2 update on another setup.
 That is separate from validation on this Windows machine. Hardware confirmation,
@@ -278,3 +280,52 @@ Run the second command after reconnecting. Expect the SDK's user-reset reason
 after the intentional reset; repeat after 'mflt test assert' to compare its
 stored crash reason. Hardware cause and the retained application reason are
 separate values. A power cycle can discard RTC-retained software state.
+
+Metrics and USB forwarding
+--------------------------
+
+In the XIAO shell run 'mflt get_device_info' and copy its serial exactly.
+Close the monitor (Ctrl+]). From the repository root run::
+
+   $mf = ".\wireless-demo\artifacts\memfault-env\Scripts\python.exe"
+   & $mf wireless-demo/tools/telemetry.py symbols 1.0.0+0 build/wireless-demo/zephyr/zephyr.elf
+   & $mf wireless-demo/tools/telemetry.py console DEVICE_SERIAL COM21
+
+In that console run::
+
+   mflt metrics_dump heartbeat
+   mflt test heartbeat
+   mflt export
+
+A USB-connected host should produce 'LabLens power: USB host active=1'.
+UsbHostActive measures active USB frames and BrownoutAtBoot records the SoC's
+undervoltage reset flag. Battery percentage requires a fuel gauge. The SDK also
+collects Zephyr CPU and thread stack metrics. Heartbeats run every 60 seconds.
+The relay forwards MC chunks using the project key. In Memfault's processing
+log look for the device serial, version, heartbeat and reboot/coredump events;
+in its metrics inspect UsbHostActive, BrownoutAtBoot and cpu_usage_pct.
+For the crash demo upload the ELF for the exact installed image, export after
+the crash and open its trace in Issues. A successful HTTP response confirms
+receipt; the processing log shows whether Memfault decoded the data.
+
+Observed XIAO demo results (COM21, serial 1cdbd45c60d8)
+------------------------------------------------------
+
+* Release management: the cohort "LabLens XIAO demo" returned 2.0.0+0 when
+  queried as 1.0.0+0, and HTTP 204 ("latest") when queried as 2.0.0+0.
+  The downloaded SHA-256 matched the signed image transferred via the existing
+  BLE updater. That image booted on the XIAO. Resetting the unconfirmed trial
+  reverted it. For the diagnostic demonstration v2 was then installed over USB
+  and reported confirmed=1.
+* Coredump: on confirmed v2, 'mflt test assert' rebooted the XIAO and
+  'mflt get_core' reported "Has coredump with size: 20196".
+* Reboot: 'mflt test reboot' produced hardware code 0x0008 (software reset)
+  and stored code 0x0002 (user reset). The assertion produced stored code
+  0x8001. The intentional reset and the crash both returned to v2.
+* Metrics: 'mflt test heartbeat' printed "LabLens power: USB host active=1".
+  The relay uploaded the board's chunks and Memfault recorded a v2 heartbeat.
+  'mflt metrics_dump heartbeat' displays the current collection interval;
+  fields can be null before collection or immediately after serialization.
+* See the project's processing log filtered by device serial. To interpret
+  a crash, use the ELF matching the release on the board. The tested v2
+  build ID was ae562a2bbac75c80e388138bb57b25db8212ef48.
