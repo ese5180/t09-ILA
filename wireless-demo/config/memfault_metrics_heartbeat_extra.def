@@ -1,2 +1,3 @@
 MEMFAULT_METRICS_KEY_DEFINE(UsbHostActive, kMemfaultMetricType_Unsigned)
 MEMFAULT_METRICS_KEY_DEFINE(BrownoutAtBoot, kMemfaultMetricType_Unsigned)
+MEMFAULT_METRICS_KEY_DEFINE(ExperimentStepEvents, kMemfaultMetricType_Unsigned)
