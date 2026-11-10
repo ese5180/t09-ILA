@@ -349,3 +349,6 @@ Open the Memfault project processing log, filter by the printed device serial
 and ReceivedDataHeartbeatEvent, and show successive entries with distinct
 timestamps and the board's software version. The gateway needs USB, internet
 access, and the same project key used by the existing telemetry console.
+If the processing log shows SymbolFileMissing, upload the ELF from the exact
+installed build using the symbols command above. Two builds with the same
+software version can have different build IDs.
