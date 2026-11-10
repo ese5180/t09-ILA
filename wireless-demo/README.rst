@@ -329,3 +329,23 @@ Observed XIAO demo results (COM21, serial 1cdbd45c60d8)
 * See the project's processing log filtered by device serial. To interpret
   a crash, use the ELF matching the release on the board. The tested v2
   build ID was ae562a2bbac75c80e388138bb57b25db8212ef48.
+
+Automatic firmware version forwarding
+-------------------------------------
+
+Close the serial monitor to release COM21. In PowerShell from the repository
+root, start the gateway and leave it running while the XIAO is connected::
+
+   .\wireless-demo\artifacts\memfault-env\Scripts\python.exe wireless-demo/tools/heartbeat_relay.py COM21
+
+The gateway reads the XIAO serial and running version at startup. Every minute
+it requests queued SDK chunks and posts them to Memfault. Each 60-second
+heartbeat carries the software version that the board read from its signed
+image configuration. The first poll may be empty after a reboot. Failed posts
+are retained under artifacts/pending-heartbeats and retried in order. Stop
+with Ctrl+C. For a bounded demonstration, append --cycles 3.
+
+Open the Memfault project processing log, filter by the printed device serial
+and ReceivedDataHeartbeatEvent, and show successive entries with distinct
+timestamps and the board's software version. The gateway needs USB, internet
+access, and the same project key used by the existing telemetry console.
