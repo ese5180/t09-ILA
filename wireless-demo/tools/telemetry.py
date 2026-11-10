@@ -18,6 +18,9 @@ symbols.add_argument("elf", type=Path)
 args = parser.parse_args()
 if args.action == "console":
     command = ["console", "--device-serial", args.serial, "--port", args.port]
+    
+# forwards exported chunks and uploads the matching ELF, 
+# which gives Memfault the symbols needed to associate crash addresses with functions
 elif args.action == "forward":
     command = ["post-chunk", "--device-serial", args.serial, "--encoding",
                "sdk_data_export", str(args.export)]

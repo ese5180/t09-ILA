@@ -228,3 +228,22 @@ for measured sizes, configuration, and update procedures.
 The application uses the ESP32-S3 Sense, not the nRF52840 described in earlier planning sections.
 Firmware v1 and v2 build and verify locally; a phone-based update to v2 has been observed.
 Hardware signature rejection and unconfirmed-update rollback remain to be demonstrated. Private signing keys are excluded from Git.
+
+
+## Fleet Management Demo
+OTA MANAGEMENT:
+build command: 
+cd C:\Users\Lori\zephyrproject                             
+.venv\Scripts\Activate.ps1 
+west build --pristine -b xiao_esp32s3/esp32s3/procpu/sense wireless-demo
+
+Query for OTA 
+curl.exe -i --get "https://device.memfault.com/api/v0/releases/latest/url" `                                              
+>>   --data-urlencode "device_serial=YOUR_DEVICE_SERIAL" `
+>>   --data-urlencode "hardware_version=mp" `    
+>>   --data-urlencode "software_type=zephyr-fw" `
+>>   --data-urlencode "current_version=1.0.0+0" `                     
+>>   --header "Memfault-Project-Key: b4ZZ9BI6aE1VvN63zS9bGukl76ItpKV8"
+
+
+Memfault release upload and lookup instructions are in [the wireless demo guide](wireless-demo/README.rst).

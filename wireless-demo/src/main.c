@@ -492,10 +492,18 @@ static ssize_t read_version(struct bt_conn *conn, const struct bt_gatt_attr *att
  */
 BT_GATT_SERVICE_DEFINE(lablens_svc,
  BT_GATT_PRIMARY_SERVICE(&service_uuid),
+
+ // defines event characteristic for receiving event notifications
+//  BT_GATT_CHRC_NOTIFY lets the board send notifications to subscribed phones.
  BT_GATT_CHARACTERISTIC(&event_uuid.uuid, BT_GATT_CHRC_NOTIFY,
                         BT_GATT_PERM_NONE, NULL, NULL, NULL),
+
+// Adds a Client Characteristic Configuration descriptor, which lets each phone enable or disable notifications
  BT_GATT_CCC(NULL, BT_GATT_PERM_READ | BT_GATT_PERM_WRITE_ENCRYPT),
+//  Adds a readable Characteristic User Description. 
+// The phone can display “LabLens simulated step event” as a human-readable label.
  BT_GATT_CUD("LabLens simulated step event", BT_GATT_PERM_READ),
+ // Creates the firmware-version characteristic. (readable)
  BT_GATT_CHARACTERISTIC(&version_uuid.uuid, BT_GATT_CHRC_READ,
                         BT_GATT_PERM_READ, read_version, NULL, NULL),
  BT_GATT_CUD("LabLens firmware version", BT_GATT_PERM_READ)
@@ -548,6 +556,7 @@ int main(void)
  uint32_t sequence = 0;
  const struct bt_gatt_attr *event_attr;
 
+ // tells zephyr what functions to call during bluetooth pairing (the funcs in auth_cb)
  err = bt_conn_auth_cb_register(&auth_cb);
  if (err) {
   printk("Authentication callback failed: %d\n", err);
@@ -563,6 +572,11 @@ int main(void)
   printk("Settings load failed: %d\n", err);
   return 0;
  }
+
+ // searches a range of Bluetooth GATT attributes and returns a pointer to the first one whose UUID matches
+ // lablens_svc.attrs: where to start
+ // lablens_svc.attr_count: how many entries to search
+ // event_uuid.uuid: characteristics ending in 002 
  event_attr = bt_gatt_find_by_uuid(lablens_svc.attrs,
                                  lablens_svc.attr_count, &event_uuid.uuid);
  if (!event_attr) {
