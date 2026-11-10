@@ -6,6 +6,7 @@ import subprocess
 import time
 
 import serial
+import requests
 from releases import ARTIFACTS, CLI, settings
 
 CHUNK = re.compile(rb"MC:[A-Za-z0-9+/=]+:")
@@ -57,13 +58,25 @@ def main():
         parser.error("Set MEMFAULT_PROJECT_KEY before starting the relay")
     with serial.Serial(args.port, 115200, timeout=.3) as port:
         time.sleep(2)
-        sn, version = device_info(port)
-        print(f"Forwarding {sn} (running {version}) every 60 seconds", flush=True)
-        directory = ARTIFACTS / "pending-heartbeats" / sn
-        directory.mkdir(parents=True, exist_ok=True)
         cycle = 0
         while args.cycles is None or cycle < args.cycles:
             start = time.monotonic()
+            sn, version = device_info(port)
+            # Memfault records this device-reported version even when symbols
+            # for compressed heartbeat metrics are unavailable.
+            try:
+                response = requests.get("https://device.memfault.com/api/v0/releases/latest/url",
+                    params=dict(device_serial=sn, current_version=version,
+                                hardware_version="mp", software_type="zephyr-fw"),
+                    headers={"Memfault-Project-Key": env["MEMFAULT_PROJECT_KEY"]},
+                    timeout=15, allow_redirects=False)
+                if response.status_code not in (200, 204):
+                    raise requests.RequestException(f"HTTP {response.status_code}")
+                print(f"Reported {sn} firmware {version} to Memfault", flush=True)
+            except requests.RequestException as error:
+                print(f"Version check failed: {error}; retrying next poll.", flush=True)
+            directory = ARTIFACTS / "pending-heartbeats" / sn
+            directory.mkdir(parents=True, exist_ok=True)
             export(port, directory)
             for batch in sorted(directory.glob("*.txt")):
                 result = subprocess.run([str(CLI), "post-chunk", "--device-serial", sn,

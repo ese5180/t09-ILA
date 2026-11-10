@@ -338,16 +338,18 @@ root, start the gateway and leave it running while the XIAO is connected::
 
    .\wireless-demo\artifacts\memfault-env\Scripts\python.exe wireless-demo/tools/heartbeat_relay.py COM21
 
-The gateway reads the XIAO serial and running version at startup. Every minute
-it requests queued SDK chunks and posts them to Memfault. Each 60-second
+Every minute the gateway reads the serial and running version from the XIAO
+shell and sends them to Memfault's release lookup endpoint. It also requests
+queued SDK chunks and posts them to Memfault. Each 60-second
 heartbeat carries the software version that the board read from its signed
 image configuration. The first poll may be empty after a reboot. Failed posts
 are retained under artifacts/pending-heartbeats and retried in order. Stop
 with Ctrl+C. For a bounded demonstration, append --cycles 3.
 
 Open the Memfault project processing log, filter by the printed device serial
-and ReceivedDataHeartbeatEvent, and show successive entries with distinct
-timestamps and the board's software version. The gateway needs USB, internet
+and ReceivedDataOtaCheckForUpdateEvent, and show successive entries with distinct
+timestamps and the board's software version. This version report is readable
+independently of the compressed heartbeat metrics. The gateway needs USB, internet
 access, and the same project key used by the existing telemetry console.
 If the processing log shows SymbolFileMissing, upload the ELF from the exact
 installed build using the symbols command above. Two builds with the same
