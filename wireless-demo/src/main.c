@@ -467,6 +467,7 @@ int main(void)
 #include <zephyr/bluetooth/gatt.h>
 #include <zephyr/bluetooth/hci.h>
 #include <zephyr/bluetooth/uuid.h>
+#include <memfault/metrics/metrics.h>
 
 #include <zephyr/dfu/mcuboot.h>
 #include <zephyr/mgmt/mcumgr/transport/smp_bt.h>
@@ -588,6 +589,10 @@ int main(void)
   uint64_t uptime_ms = (uint64_t)k_uptime_get();
   uint16_t step = (uint16_t)(sequence % 10 + 1);
   ++sequence;
+  uint16_t step = (uint16_t)(sequence % 10 + 1); /* incrementing simulated events*/
+  ++sequence;
+  MEMFAULT_METRIC_ADD(ExperimentStepEvents, 1);
+
   /* Explicit serialization avoids C structure padding and endianness issues.
    * Bytes: sequence LE32, uptime LE64, type u8, source u8, step LE16.
    */
