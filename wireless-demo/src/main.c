@@ -603,8 +603,6 @@ int main(void)
   uint64_t uptime_ms = (uint64_t)k_uptime_get();
   uint16_t step = (uint16_t)(sequence % 10 + 1);
   ++sequence;
-  uint16_t step = (uint16_t)(sequence % 10 + 1); /* incrementing simulated events*/
-  ++sequence;
   MEMFAULT_METRIC_ADD(ExperimentStepEvents, 1);
 
   /* Explicit serialization avoids C structure padding and endianness issues.

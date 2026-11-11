@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory=$true)]
     [ValidateSet('keygen','build','verify','flash','ports','monitor')]
     [string]$Action,
-    [ValidateSet(1,2)][int]$Version = 1,
+    [string]$Version,
     [string]$Port,
     [switch]$Pristine
 )
@@ -19,7 +19,8 @@ if (-not $env:ZEPHYR_SDK_INSTALL_DIR) {
     $sdk = Join-Path $env:USERPROFILE 'zephyr-sdk-1.0.1'
     if (Test-Path -LiteralPath $sdk) { $env:ZEPHYR_SDK_INSTALL_DIR = $sdk }
 }
-$demoArgs = @((Join-Path $PSScriptRoot 'demo.py'), $Action, '--version', $Version)
+$demoArgs = @((Join-Path $PSScriptRoot 'demo.py'), $Action)
+if ($Version) { $demoArgs += @('--version', $Version) }
 if ($Port) { $demoArgs += @('--port', $Port) }
 if ($Pristine) { $demoArgs += '--pristine' }
 & $python @demoArgs

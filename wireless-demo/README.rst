@@ -33,20 +33,22 @@ It does not change other terminals' west defaults. Set ZEPHYR_BASE and
 ZEPHYR_SDK_INSTALL_DIR before sourcing if your installation is elsewhere. Replace
 COM20 if Windows assigns a different port. Close serial monitors before flashing.
 The ordinary build uses the repository-root ``build`` directory, generates a
-private signing key if missing, and builds MCUboot plus signed firmware v1.
+private signing key if missing, and builds MCUboot plus the signed application. Set the default release by editing the single line in
+``wireless-demo/firmware-version.txt`` (for example, ``1.0.1``) and rebuilding.
+MCUboot and Memfault both report ``1.0.1+0``, where 0 is the build number.
 ``west flash`` installs both images. No eFuses are changed.
 
 To prepare separate baseline and update artifacts, optional helpers are provided::
 
-   .\wireless-demo\tools\demo.ps1 build -Version 1
-   .\wireless-demo\tools\demo.ps1 verify -Version 1
-   .\wireless-demo\tools\demo.ps1 build -Version 2
-   .\wireless-demo\tools\demo.ps1 verify -Version 2
+   .\wireless-demo\tools\demo.ps1 build -Version 1.0.0
+   .\wireless-demo\tools\demo.ps1 verify -Version 1.0.0
+   .\wireless-demo\tools\demo.ps1 build -Version 2.0.0
+   .\wireless-demo\tools\demo.ps1 verify -Version 2.0.0
    .\wireless-demo\tools\demo.ps1 ports
 
 Close serial monitors and replace COM20 with the detected XIAO USB port::
 
-   .\wireless-demo\tools\demo.ps1 flash -Version 1 -Port COM20
+   .\wireless-demo\tools\demo.ps1 flash -Version 1.0.0 -Port COM20
    .\wireless-demo\tools\demo.ps1 monitor -Port COM20
 
 Exit the monitor with Ctrl+]. The helper's flash action uses the selected version's
@@ -54,7 +56,7 @@ explicit sysbuild directory. Add
 ``-Pristine`` to a build only to deliberately regenerate that version's directory.
 
 On macOS/Linux, activate the workspace's .venv, set ZEPHYR_BASE, and use
-``python wireless-demo/tools/demo.py ACTION --version N``. For flash or monitor,
+``python wireless-demo/tools/demo.py ACTION --version 1.0.1``. For flash or monitor,
 add ``--port /dev/cu.usbmodem...``. The Python helper selects .venv/Scripts on
 Windows and .venv/bin elsewhere. It uses the selected workspace's Python for west.
 
@@ -67,12 +69,12 @@ and all later updates must trust the same key. Teammates using separate keys mus
 install their matching bootloader first. Do not commit keys or send them to the
 phone. POSIX chmod alone does not establish a private Windows ACL.
 
-Helper builds are in ``build-fota-v1`` and ``build-fota-v2``. Verification checks the
+Helper builds are in ``build-fota-v1.0.0`` and ``build-fota-v2.0.0``. Verification checks the
 signature and writes measured binary lengths and source revisions to ignored
-``artifacts/build-vN.json``. Version 2 verification also prepares:
+``artifacts/build-vN.json``. Verification also prepares version-specific files, for example:
 
-* ``artifacts/lablens-v2-signed.bin``: phone update file.
-* ``artifacts/lablens-v2-INVALID-SIGNATURE.bin``: negative test fixture; only the
+* ``artifacts/lablens-v2.0.0-signed.bin``: phone update file.
+* ``artifacts/lablens-v2.0.0-INVALID-SIGNATURE.bin``: negative test fixture; only the
   signature is altered, leaving the payload and stored hash unchanged.
 
 Builds, artifacts and keys are Git-ignored. Do not use an old notification-only
@@ -227,12 +229,12 @@ MEMFAULT_PROJECT_KEY in the terminal or in .keys/memfault-local.json (ignored).
 Use the project upenn-i6aa/nrf-project, hardware mp and software type zephyr-fw::
 
    . .\wireless-demo\tools\env.ps1
-   .\wireless-demo\tools\demo.ps1 build -Version 2
-   .\wireless-demo\tools\demo.ps1 verify -Version 2
+   .\wireless-demo\tools\demo.ps1 build -Version 2.0.0
+   .\wireless-demo\tools\demo.ps1 verify -Version 2.0.0
    python -m venv wireless-demo/artifacts/memfault-env
    $mf = ".\wireless-demo\artifacts\memfault-env\Scripts\python.exe"
    & $mf -m pip install memfault-cli==1.12.1
-   & $mf wireless-demo/tools/releases.py upload wireless-demo/artifacts/lablens-v2-signed.bin
+   & $mf wireless-demo/tools/releases.py upload wireless-demo/artifacts/lablens-v2.0.0-signed.bin
 
 In Fleet > Cohorts, assign the demonstration XIAO to a test cohort and target
 the uploaded release there. Use its reported serial and running version::
@@ -284,11 +286,11 @@ separate values. A power cycle can discard RTC-retained software state.
 Metrics and USB forwarding
 --------------------------
 
-In the XIAO shell run 'mflt get_device_info' and copy its serial exactly.
+In the XIAO shell run 'mflt get_device_info' and copy its serial and software version exactly. Use that version in the symbols command below.
 Close the monitor (Ctrl+]). From the repository root run::
 
    $mf = ".\wireless-demo\artifacts\memfault-env\Scripts\python.exe"
-   & $mf wireless-demo/tools/telemetry.py symbols 1.0.0+0 build/wireless-demo/zephyr/zephyr.elf
+   & $mf wireless-demo/tools/telemetry.py symbols 1.0.1+0 build/wireless-demo/zephyr/zephyr.elf
    & $mf wireless-demo/tools/telemetry.py console DEVICE_SERIAL COM21
 
 In that console run::

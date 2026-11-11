@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import re
 import struct
 import json
 
@@ -24,7 +25,7 @@ def run(*args, check=True):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["keygen", "build", "verify", "flash", "ports", "monitor"])
-    parser.add_argument("--version", type=int, choices=[1, 2], default=1)
+    parser.add_argument("--version", help="Firmware version, e.g. 1.0.1 (default: firmware-version.txt)")
     parser.add_argument("--port", help="Explicit USB serial port, e.g. COM8 or /dev/cu.usbmodem1101")
     parser.add_argument("--pristine", action="store_true", help="Recreate only this version's build directory")
     args = parser.parse_args()
@@ -32,8 +33,20 @@ def main():
         sys.exit(f"Workspace Python not found: {PYTHON}. Set ZEPHYR_BASE to your workspace's zephyr directory.")
     if args.action in ("flash", "monitor") and not args.port:
         parser.error("--port is required; use the ports action to identify your board")
-    build_dir = ROOT / f"build-fota-v{args.version}"
-    image = ROOT / f"build-fota-v{args.version}/wireless-demo/zephyr/zephyr.signed.bin"
+    version = args.version or (ROOT / "firmware-version.txt").read_text().strip()
+    if version.isdecimal():  # Preserve the original major-version shorthand.
+        version += ".0.0"
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:[.](?:0|[1-9][0-9]*)){2}", version):
+        parser.error("expected a version such as 1.0.1")
+    build_dir = ROOT / f"build-fota-v{version}"
+    image = build_dir / "wireless-demo/zephyr/zephyr.signed.bin"
+    if args.action in ("verify", "flash") and image.is_file():
+        with image.open("rb") as signed:
+            header = signed.read(28)
+        if len(header) < 28 or struct.unpack_from("<BBHI", header, 20) != (
+            *map(int, version.split(".")), 0
+        ):
+            sys.exit(f"Signed image does not contain the requested version {version}+0.")
     if args.action == "ports":
         run(PYTHON, "-m", "serial.tools.list_ports", "-v")
     elif args.action == "monitor":
@@ -63,7 +76,7 @@ def main():
         run(PYTHON, "-m", "west", "build", "--sysbuild", *pristine,
             "-b", "xiao_esp32s3/esp32s3/procpu/sense", "-d", build_dir, ROOT, "--",
             f'-DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE="{KEY.as_posix()}"',
-            f"-DEXTRA_CONF_FILE={(ROOT / f'version-{args.version}.conf').as_posix()}")
+            f"-DLABLENS_VERSION={version}")
     else:
         run(PYTHON, IMGTOOL, "verify", "-k", KEY, image)
         artifacts = ROOT / "artifacts"
@@ -71,7 +84,7 @@ def main():
         bootloader = build_dir / "mcuboot/zephyr/zephyr.bin"
         report = {
             "board": "xiao_esp32s3/esp32s3/procpu/sense",
-            "version": args.version,
+            "version": version + "+0",
             "bootloader_bytes": bootloader.stat().st_size,
             "signed_application_bytes": image.stat().st_size,
             "signature_verified_locally": True,
@@ -81,34 +94,33 @@ def main():
             result = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"],
                                     capture_output=True, text=True)
             report[f"{name}_revision"] = result.stdout.strip() if result.returncode == 0 else "unknown"
-        (artifacts / f"build-v{args.version}.json").write_text(json.dumps(report, indent=2) + "\n")
+        (artifacts / f"build-v{version}.json").write_text(json.dumps(report, indent=2) + "\n")
         print(json.dumps(report, indent=2))
-        if args.version == 2:
-            data = image.read_bytes()
-            (artifacts / "lablens-v2-signed.bin").write_bytes(data)
-            # Change only the ECDSA signature TLV, retaining a valid image hash.
-            header_size, protected_size, body_size = struct.unpack_from("<HHI", data, 8)
-            offset = header_size + body_size + protected_size
-            magic, total = struct.unpack_from("<HH", data, offset)
-            if magic != 0x6907:
-                sys.exit("Unexpected image format; no negative fixture generated.")
-            end = offset + total
-            offset += 4
-            damaged = bytearray(data)
-            while offset < end:
-                kind, unused, length = struct.unpack_from("<BBH", data, offset)
-                if kind == 0x22:  # MCUboot ECDSA-P256 signature TLV.
-                    damaged[offset + 4 + length - 1] ^= 1
-                    break
-                offset += 4 + length
-            else:
-                sys.exit("ECDSA signature not found.")
-            invalid = artifacts / "lablens-v2-INVALID-SIGNATURE.bin"
-            invalid.write_bytes(damaged)
-            if run(PYTHON, IMGTOOL, "verify", "-k", KEY, invalid, check=False).returncode == 0:
-                sys.exit("ERROR: invalid signature was accepted.")
-            print("PASS: valid v2 accepted; altered signature rejected locally.")
-            print("Phone files prepared in wireless-demo/artifacts (Git-ignored).")
+        data = image.read_bytes()
+        (artifacts / f"lablens-v{version}-signed.bin").write_bytes(data)
+        # Change only the ECDSA signature TLV, retaining a valid image hash.
+        header_size, protected_size, body_size = struct.unpack_from("<HHI", data, 8)
+        offset = header_size + body_size + protected_size
+        magic, total = struct.unpack_from("<HH", data, offset)
+        if magic != 0x6907:
+            sys.exit("Unexpected image format; no negative fixture generated.")
+        end = offset + total
+        offset += 4
+        damaged = bytearray(data)
+        while offset < end:
+            kind, unused, length = struct.unpack_from("<BBH", data, offset)
+            if kind == 0x22:  # MCUboot ECDSA-P256 signature TLV.
+                damaged[offset + 4 + length - 1] ^= 1
+                break
+            offset += 4 + length
+        else:
+            sys.exit("ECDSA signature not found.")
+        invalid = artifacts / f"lablens-v{version}-INVALID-SIGNATURE.bin"
+        invalid.write_bytes(damaged)
+        if run(PYTHON, IMGTOOL, "verify", "-k", KEY, invalid, check=False).returncode == 0:
+            sys.exit("ERROR: invalid signature was accepted.")
+        print(f"PASS: valid {version} accepted; altered signature rejected locally.")
+        print("Phone files prepared in wireless-demo/artifacts (Git-ignored).")
 
 if __name__ == "__main__":
     try:
