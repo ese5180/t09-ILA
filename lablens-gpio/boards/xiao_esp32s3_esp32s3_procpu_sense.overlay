@@ -1,0 +1,8 @@
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+    zephyr,user {
+        /* Installed XIAO connector mapping: physical D0 = GPIO1. */
+        event-gpios = <&gpio0 1 GPIO_ACTIVE_HIGH>;
+    };
+};
