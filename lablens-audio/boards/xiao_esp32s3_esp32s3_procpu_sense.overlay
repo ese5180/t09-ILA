@@ -1,4 +1,11 @@
 #include <zephyr/dt-bindings/pinctrl/esp32s3-pinctrl.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+    zephyr,user {
+        event-gpios = <&gpio0 1 GPIO_ACTIVE_HIGH>;
+    };
+};
 
 &pinctrl {
     lablens_pdm_rx: lablens_pdm_rx {

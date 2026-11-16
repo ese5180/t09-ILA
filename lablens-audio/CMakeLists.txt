@@ -4,6 +4,6 @@ project(lablens_audio)
 if(CONFIG_I2S_ESP32)
   message(FATAL_ERROR "Stock ESP32 I2S driver must remain disabled")
 endif()
-target_sources(app PRIVATE src/main.c drivers/i2s_lablens_pdm.c
+target_sources(app PRIVATE src/main.c src/activity.c drivers/i2s_lablens_pdm.c
   ${ZEPHYR_HAL_ESPRESSIF_MODULE_DIR}/components/esp_hal_i2s/i2s_hal.c
   ${ZEPHYR_HAL_ESPRESSIF_MODULE_DIR}/components/hal/hal_utils.c)
