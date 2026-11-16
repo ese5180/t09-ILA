@@ -245,5 +245,82 @@ curl.exe -i --get "https://device.memfault.com/api/v0/releases/latest/url" `
 >>   --data-urlencode "current_version=1.0.0+0" `                     
 >>   --header "Memfault-Project-Key: b4ZZ9BI6aE1VvN63zS9bGukl76ItpKV8"
 
-
 Memfault release upload and lookup instructions are in [the wireless demo guide](wireless-demo/README.rst).
+
+### OTA version info
+
+After building and signing v2, the host client uploads the release and the device's
+reported serial/version are used to look it up in Fleet > Cohorts:
+
+```
+. .\wireless-demo\tools\env.ps1
+.\wireless-demo\tools\demo.ps1 build -Version 2
+.\wireless-demo\tools\demo.ps1 verify -Version 2
+python -m venv wireless-demo/artifacts/memfault-env
+$mf = ".\wireless-demo\artifacts\memfault-env\Scripts\python.exe"
+& $mf -m pip install memfault-cli==1.12.1
+& $mf wireless-demo/tools/releases.py upload wireless-demo/artifacts/lablens-v2-signed.bin
+& $mf wireless-demo/tools/releases.py fetch DEVICE_SERIAL 1.0.0+0
+```
+
+Querying as `1.0.0+0` returns a verified `memfault-2.0.0+0.signed.bin`; after flashing and
+confirming that image, repeating the lookup as `2.0.0+0` returns HTTP 204 ("latest").
+
+### Coredump collection
+
+```
+git clone https://github.com/memfault/memfault-firmware-sdk "$env:ZEPHYR_BASE/../modules/lib/memfault-firmware-sdk"
+git -C "$env:ZEPHYR_BASE/../modules/lib/memfault-firmware-sdk" checkout 65f578b3bc767ffd6cbcb0cc6828992780761b84
+west build --pristine -b xiao_esp32s3/esp32s3/procpu/sense wireless-demo
+west flash
+.\wireless-demo\tools\demo.ps1 monitor -Port COM21
+```
+
+In the board shell: `mflt get_device_info`, `mflt coredump_size`, `mflt test assert`
+(deliberately crashes the board), then `mflt get_core` after it reboots. The coredump is
+stored outside both MCUboot slots at flash offset `0x400000` (128 KiB reserved); symbols
+are uploaded from the matching `build/wireless-demo/zephyr/zephyr.elf` for cloud
+symbolication.
+
+**Observed:** on confirmed v2, `mflt test assert` rebooted the XIAO and `mflt get_core`
+reported "Has coredump with size: 20196".
+
+### MCU reboot reasons
+
+In the USB shell on the running XIAO:
+
+```
+mflt test reboot
+mflt get_reboot_reason
+```
+
+The hardware reset cause and the SDK's retained software reset reason are reported
+separately; a power cycle can discard the RTC-retained software state.
+
+**Observed:** `mflt test reboot` produced hardware code `0x0008` (software reset) and
+stored code `0x0002` (user reset). The `mflt test assert` crash produced stored code
+`0x8001`. Both returned to the running v2 image.
+
+### Metrics and Memfault forwarding
+
+```
+$mf = ".\wireless-demo\artifacts\memfault-env\Scripts\python.exe"
+& $mf wireless-demo/tools/telemetry.py symbols 1.0.0+0 build/wireless-demo/zephyr/zephyr.elf
+& $mf wireless-demo/tools/telemetry.py console DEVICE_SERIAL COM21
+```
+
+Then in that console: `mflt metrics_dump heartbeat`, `mflt test heartbeat`, `mflt export`.
+Heartbeats run every 60 seconds. `UsbHostActive` measures active USB frames and
+`BrownoutAtBoot` records the SoC's undervoltage reset flag — our power-status proxy, since
+the board has no fuel gauge for true battery SoC. The Memfault SDK also collects Zephyr's
+default CPU-usage and thread-stack metrics. A relay (`heartbeat_relay.py`) forwards MC
+chunks to Memfault's cloud using the project key, carrying device serial, firmware
+version, heartbeat, reboot, and coredump events.
+
+**Observed:** `mflt test heartbeat` printed "LabLens power: USB host active=1"; the relay
+uploaded the board's chunks and Memfault recorded a v2 heartbeat. In Memfault's
+processing log (filtered by device serial `1cdbd45c60d8`), metrics `UsbHostActive`,
+`BrownoutAtBoot`, and `cpu_usage_pct` are visible.
+
+Full command reference, flags, and additional context are in
+[the wireless demo guide](wireless-demo/README.rst).
