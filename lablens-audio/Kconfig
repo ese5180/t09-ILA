@@ -1,0 +1,22 @@
+mainmenu "LabLens audio activity"
+source "Kconfig.zephyr"
+
+config LABLENS_ACTIVATE_RMS
+    int "Activation RMS in signed PCM counts"
+    range 1 32768
+    default 160
+
+config LABLENS_RELEASE_RMS
+    int "Lower release RMS in signed PCM counts"
+    range 1 32768
+    default 110
+
+config LABLENS_HOLD_MS
+    int "Consecutive below-release hold time (multiple of 20 ms)"
+    range 20 5000
+    default 400
+
+config LABLENS_SETTLE_MS
+    int "Startup settling time (multiple of 20 ms)"
+    range 200 5000
+    default 1000
