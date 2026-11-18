@@ -83,6 +83,19 @@ int main(void)
                    sum / 16000, squares / 16000, nonzero, clipped);
             sum = 0; squares = 0; nonzero = 0; clipped = 0;
             minimum = INT16_MAX; maximum = INT16_MIN;
+#ifdef LABLENS_DUTY_CYCLE
+            ret = i2s_trigger(mic, I2S_DIR_RX, I2S_TRIGGER_DROP);
+            if (ret < 0) {
+                printk("ERROR microphone pause=%d\n", ret);
+                break;
+            }
+            k_sleep(K_SECONDS(1));
+            ret = i2s_trigger(mic, I2S_DIR_RX, I2S_TRIGGER_START);
+            if (ret < 0) {
+                printk("ERROR microphone resume=%d\n", ret);
+                break;
+            }
+#endif
         }
     }
     ret = i2s_trigger(mic, I2S_DIR_RX, I2S_TRIGGER_DROP);
