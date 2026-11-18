@@ -1,4 +1,4 @@
-# ESE5180: IoT Venture — Magic Hands
+# ESE5180: IoT Venture — LabLens
 
 **Team Number:** 9
 
