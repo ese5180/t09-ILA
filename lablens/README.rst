@@ -95,3 +95,45 @@ Zephyr 4.4.99 workspace. imgtool verified version 2.0.0+0 against the existing
 project key. Hardware flashing, recovery, BLE update/rejection and cloud upload
 were not performed during this cleanup.
 
+
+
+Continuous edge transcription (2.1.0)
+------------------------------------
+
+Requires XIAO ESP32-S3 Sense with 8 MB PSRAM and a FAT32 microSD card.
+Copy models/oido_v2b.tnm to the card root as oido_v2b.tnm, then insert it.
+The firmware reads the model from the card; transcripts appear on USB.
+Audio is continuously sampled but is not saved to disk.
+No network service is used for inference.
+
+Build and flash from the repo root after the environment setup above::
+
+    west build --sysbuild -b xiao_esp32s3/esp32s3/procpu/sense -d build/lablens-oido lablens
+    west flash -d build/lablens-oido --esp-device COM21
+
+Close the serial monitor before flashing. Open it at 115200 baud afterwards.
+Expect 'Oido: loading v2B from microSD', followed by 'Oido ready'.
+Remain quiet for a second, then speak English. Look for 'Partial:' while speaking
+and 'Transcript:' after about 0.8 seconds of silence. A continuous utterance is
+split at 20 seconds. The microphone remains active between utterances.
+
+The engine uses variant B, greedy CTC decoding, and the ESP32-S3 SIMD kernels.
+The optional language model is omitted to fit memory alongside BLE and Memfault.
+Hot buffers prefer 64 KiB internal SRAM; remaining buffers use PSRAM.
+CRC and size checks reject an incomplete or different model file.
+A missing card/model leaves firmware management running and reports an error.
+Reset after inserting the correct card. Buffer overflow or capture failure stops
+transcription explicitly; sustained real-time throughput requires board testing.
+
+The USB shell uses interrupt-driven input so it handles interrupts left enabled
+by MCUboot serial recovery. A signed v2.0.0 build with this change was flashed
+and responded to shell and Memfault commands without the previous resets.
+The shell stack is increased to 4 KiB for the transcription build.
+
+Engine source and model provenance are recorded in vendor/oido/README.rst and
+models/README.rst. The existing MCUboot/FOTA partitions are unchanged.
+
+Oido build validation: application and MCUboot sysbuild passed on November 27,
+2026; imgtool verified the signed 2.1.0+0 image. On-board transcription,
+real-time throughput and serial-input stability remain unverified.
+

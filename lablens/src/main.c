@@ -75,6 +75,8 @@ static struct bt_conn_auth_cb auth_cb = {
  .cancel = pairing_cancel,
 };
 
+void lablens_transcribe_start(void);
+
 int main(void)
 {
  int err;
@@ -105,6 +107,7 @@ int main(void)
  /* Operator confirms a test update via MCUmgr after checking firmware health.
   * No automatic confirmation: an unconfirmed image reverts on next reset.
   */
+ lablens_transcribe_start();
  k_sleep(K_FOREVER);
  return 0;
 }
