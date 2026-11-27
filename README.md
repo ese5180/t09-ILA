@@ -84,11 +84,28 @@ We spoke with teaching assistants and researchers who conduct wet-lab research, 
 ### System-Level Diagrams
 
 ```mermaid
-flowchart TB
-    USB["USB-C power supply"] --> XIAO["XIAO ESP32-S3 Sense<br/>Included camera, microphone, microSD slot<br/>and onboard power regulation"]
-    Button["Start/stop push button"] --> XIAO
-    XIAO --> LED["Status LED + resistor"]
-    XIAO <--> Card["32 GB microSDHC card"]
+flowchart LR
+    subgraph Power["Power"]
+        USB["5 V USB power supply"]
+    end
+    subgraph Input["Input"]
+        Button["Tactile push button<br/>Start / stop"]
+    end
+    XIAO["Seeed Studio XIAO ESP32-S3 Sense<br/>ESP32-S3 · 8 MB PSRAM · Wi-Fi + BLE 5<br/>Included camera, microphone, microSD slot<br/>and 5 V to 3.3 V power regulation"]
+    subgraph Output["Output and storage"]
+        LED["RGB status LED"]
+        Card["32 GB microSDHC card"]
+    end
+    USB -->|"5 V via USB-C"| XIAO
+    Button -->|"GPIO input"| XIAO
+    XIAO -->|"GPIO control"| LED
+    XIAO <-->|"SPI via included slot"| Card
+
+    classDef hardware fill:#dceaf5,stroke:#426782,color:#172b3a,stroke-width:1.5px
+    class USB,Button,XIAO,LED,Card hardware
+    style Power fill:#f7fafc,stroke:#9aafbf
+    style Input fill:#f7fafc,stroke:#9aafbf
+    style Output fill:#f7fafc,stroke:#9aafbf
 ```
 
 ```mermaid
@@ -191,3 +208,7 @@ If the device resets without confirmation, MCUboot reverts to the previous appli
 
 Our bootloader is 52.6 KiB. Our existing application code is 419.3 KiB. The application receives the firmware through its MCUmgr service over BLE and writes it into the secondary flash slot. BLE transports the firmware from the phone to the XIAO. BLE was chosen because it works directly with a nearby phone, and it does not require Wi-Fi network provisioning. The downloaded firmware images are stored in the secondary partition of the onboard external SPI NOR flash. \\
 If there is an invalid signature, then the MCU boot will reject it because it verifies it with the public key. If there is a corrupted firmware download, then the image hash and signature validation will detect it.
+
+## Firmware build and management
+
+The maintained signed BLE/MCUboot and Memfault application is in [lablens](lablens/README.rst). That README contains direct west build/flash commands, configuration scopes and validation steps.

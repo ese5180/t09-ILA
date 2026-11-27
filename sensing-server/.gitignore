@@ -1,8 +1,0 @@
-.venv/
-__pycache__/
-recordings/
-*.pem
-*.key
-*.crt
-models/
-build-tmp/
