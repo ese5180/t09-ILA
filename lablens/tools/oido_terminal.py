@@ -3,6 +3,7 @@ import argparse
 from datetime import datetime
 from pathlib import Path
 import re
+import signal
 import threading
 import time
 import serial
@@ -43,10 +44,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True)
     args = parser.parse_args()
-    port = serial.Serial(baudrate=115200, timeout=0.1)
+    port = serial.Serial(baudrate=115200, timeout=0.1, write_timeout=2)
     port.port, port.dtr, port.rts = args.port, True, False
     done = threading.Event()
     log = SessionLog()
+    ready = threading.Event()
+    session_done = threading.Event()
+    session_done.set()
 
     def send(command):
         # Pace writes for the native USB shell receive buffer.
@@ -65,33 +69,64 @@ def main():
                     text = line.decode(errors="replace")
                     print(ANSI.sub("", text).replace("\r", ""), flush=True)
                     log.feed(text)
-        except serial.SerialException as exc:
+                    if "Oido:" in text:
+                        ready.set()
+                    if "OIDO_SESSION_BEGIN" in text:
+                        session_done.clear()
+                    if "OIDO_SESSION_END " in text:
+                        session_done.set()
+        except (serial.SerialException, OSError) as exc:
             print(f"Serial connection lost: {exc}", flush=True)
             done.set()
         finally:
             log.close("interrupted: terminal closed or disconnected")
 
-    with port:
+    reader = None
+    try:
+        port.open()
         time.sleep(1)
         reader = threading.Thread(target=receive)
         reader.start()
-        send("")
-        print("Commands: oido_start, oido_stop, oido_status. Stop the session before quit.")
+        # Verify the shell responds before accepting recording commands.
+        for attempt in range(3):
+            send("")
+            time.sleep(0.2)
+            send("oido_status")
+            if ready.wait(5):
+                break
+            if done.is_set():
+                return
+        else:
+            print("No oido_status response. Check the board and close other serial monitors.")
+            return
+        print(f"Connected. Transcripts: {OUTPUT}")
+        print("Commands: oido_start, oido_stop, oido_status, quit.")
+        while not done.is_set():
+            command = input().strip()
+            if command == "quit":
+                break
+            send(command)
+    except (EOFError, KeyboardInterrupt):
+        print("\nClosing terminal...")
+    except (serial.SerialException, OSError) as exc:
+        print(f"Serial error: {exc}")
+    finally:
+        # Keep the handle open until the reader exits, even on repeated Ctrl+C.
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
         try:
-            while not done.is_set():
-                command = input().strip()
-                if command == "quit":
-                    break
-                send(command)
-        except (EOFError, KeyboardInterrupt):
-            pass
-        finally:
-            # Also request capture stop when the terminal is closed normally.
-            if not done.is_set():
-                send("oido_stop")
-                time.sleep(1)
+            if port.is_open and ready.is_set() and not done.is_set():
+                try:
+                    send("oido_stop")
+                    if not session_done.wait(30):
+                        print("Session did not finish within 30 seconds; marking file interrupted.")
+                except (serial.SerialException, OSError):
+                    pass
             done.set()
-            reader.join()
+            if reader is not None:
+                reader.join()
+            port.close()
+        finally:
+            signal.signal(signal.SIGINT, previous)
 
 if __name__ == "__main__":
     main()
