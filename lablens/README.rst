@@ -109,7 +109,7 @@ The uploader verifies the source SHA-256 and the firmware reads back the SD file
 and checks its size and CRC before publishing it. Reset after completion.
 An interrupted upload can be restarted. The card is never automatically formatted.
 The firmware reads the model from the card; transcripts appear on USB.
-Audio is continuously sampled but is not saved to disk.
+Audio is sampled during started sessions but is not saved to disk.
 No network service is used for inference.
 
 Build and flash from the repo root after the environment setup above::
@@ -118,7 +118,7 @@ Build and flash from the repo root after the environment setup above::
     west flash -d build/lablens-oido --esp-device COM21
 
 Close the serial monitor before flashing. Open it at 115200 baud afterwards.
-Expect 'Oido: loading v2B from microSD', followed by 'Oido ready'.
+Run oido_status and wait for idle, then enter oido_start.
 Remain quiet for a second, then speak English. Look for 'Partial:' while speaking
 and 'Transcript:' after about 0.8 seconds of silence. A continuous utterance is
 split at 5 seconds. The microphone remains active between utterances.
@@ -143,3 +143,17 @@ Oido build validation: application and MCUboot sysbuild passed on November 27,
 2026; imgtool verified the signed 2.1.0+0 image. On-board transcription,
 real-time throughput and serial-input stability remain unverified.
 
+
+Controlled transcription sessions
+---------------------------------
+The microphone stays off after boot. Close other serial monitors and run::
+
+    C:/Users/Lori/zephyrproject/.venv/Scripts/python.exe lablens/tools/oido_terminal.py --port COM21
+
+Enter oido_status and wait for idle, then oido_start. Speak after one second.
+Enter oido_stop to stop capture and finish queued speech. Wait for the Saved
+message before starting another session or entering quit. Final transcripts are
+saved to lablens/output/transcripts with timestamped filenames. Partial text
+is displayed but not duplicated in the saved transcript. Interrupted sessions
+are marked incomplete. No raw audio is saved. Commands also work in Serial
+Monitor, but PC files are saved only when this terminal program is running.

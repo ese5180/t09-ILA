@@ -24,13 +24,14 @@ K_THREAD_STACK_DEFINE(capture_stack, 4096);
 K_THREAD_STACK_DEFINE(inference_stack, 16384);
 static struct k_thread capture_thread, inference_thread;
 static struct k_msgq audio;
-static atomic_t capture_failed;
+static atomic_t capture_failed, recording, capture_done;
+K_SEM_DEFINE(session_start, 0, 1);
 static atomic_t oido_state, audio_frames;
 static size_t allocated_bytes, failed_bytes;
 static const char *const states[] = {
     "not started", "checking PSRAM", "PSRAM mapping invalid", "loading SD model",
     "SD model load failed", "initializing model", "model initialization failed",
-    "listening", "capture stopped", "insufficient memory"
+    "listening", "capture stopped", "insufficient memory", "idle", "starting", "stopping"
 };
 static int cmd_oido_status(const struct shell *sh, size_t argc, char **argv)
 {
@@ -41,6 +42,30 @@ static int cmd_oido_status(const struct shell *sh, size_t argc, char **argv)
 }
 SHELL_CMD_ARG_REGISTER(oido_status, NULL, "Show transcription state and captured frames",
                        cmd_oido_status, 1, 0);
+/* Session commands only signal workers; the capture worker owns the microphone. */
+static int cmd_oido_start(const struct shell *sh, size_t argc, char **argv)
+{
+    if (!atomic_cas(&oido_state, 10, 11)) {
+        shell_error(sh, "Oido is not idle; use oido_status");
+        return -EBUSY;
+    }
+    atomic_set(&recording, 1);
+    k_sem_give(&session_start);
+    return 0;
+}
+static int cmd_oido_stop(const struct shell *sh, size_t argc, char **argv)
+{
+    if (!atomic_get(&recording)) {
+        shell_print(sh, "Oido is already stopped or stopping");
+        return 0;
+    }
+    atomic_set(&recording, 0);
+    atomic_set(&oido_state, 12);
+    shell_print(sh, "Stopping microphone; finishing queued audio");
+    return 0;
+}
+SHELL_CMD_ARG_REGISTER(oido_start, NULL, "Start a microphone session", cmd_oido_start, 1, 0);
+SHELL_CMD_ARG_REGISTER(oido_stop, NULL, "Stop capture and finish the transcript", cmd_oido_stop, 1, 0);
 static FATFS fat;
 static struct fs_mount_t mount = {
     .type = FS_FATFS, .mnt_point = "/SD:", .fs_data = &fat,
@@ -193,7 +218,7 @@ static void capture(void *a, void *b, void *c)
     }
     unsigned frames = 0;
     int32_t dc = 0;
-    while (!err && !atomic_get(&capture_failed)) {
+    while (!err && atomic_get(&recording) && !atomic_get(&capture_failed)) {
         void *block;
         size_t bytes;
         err = i2s_read(mic, &block, &bytes);
@@ -218,9 +243,12 @@ static void capture(void *a, void *b, void *c)
         k_mem_slab_free(&mic_slab, block);
     }
     i2s_trigger(mic, I2S_DIR_RX, I2S_TRIGGER_DROP);
-    atomic_set(&capture_failed, 1);
-    atomic_set(&oido_state, 8);
-    printk("Oido capture stopped (%d); reset after resolving the error\n", err);
+    if (err) {
+        atomic_set(&capture_failed, 1);
+        atomic_set(&recording, 0);
+        printk("Oido capture stopped (%d)\n", err);
+    }
+    atomic_set(&capture_done, 1);
 }
 
 static void transcribe(void *a, void *b, void *c)
@@ -255,49 +283,68 @@ static void transcribe(void *a, void *b, void *c)
     char *queue = model_alloc(FRAME_BYTES * 400, 0);
     k_msgq_init(&audio, queue, FRAME_BYTES, 400);
     int16_t *utterance = model_alloc(16000 * 5 * sizeof(int16_t), 0);
-    tasr_seg_t seg;
-    tasr_seg_init(&seg, utterance, 16000 * 5);
-    atomic_set(&oido_state, 7);
-    k_thread_create(&capture_thread, capture_stack, K_THREAD_STACK_SIZEOF(capture_stack),
-                    capture, NULL, NULL, NULL, 4, 0, K_NO_WAIT);
-    printk("Oido ready: listening continuously, 16 kHz mono; speak after one second\n");
-    int fed = 0, hearing = 0;
-    int16_t pcm[320];
-    char text[2048], previous[2048] = "";
-    while (!atomic_get(&capture_failed)) {
-        if (k_msgq_get(&audio, pcm, K_SECONDS(2))) {
-            continue;
-        }
-        int complete = tasr_seg_feed(&seg, pcm, 320);
-        if (hearing && !seg.speech && !complete) {
-            tasr_nemo_stream_reset(stream);
-            fed = 0;
-            previous[0] = 0;
-        }
-        hearing = seg.speech;
-        if (!seg.speech && !complete) {
-            continue;
-        }
-        int have = complete ? complete : seg.n;
-        if (have > fed) {
-            tasr_nemo_stream_feed(stream, utterance + fed, have - fed);
-            fed = have;
-            tasr_nemo_stream_text(stream, text, sizeof(text));
-            if (strcmp(previous, text)) {
-                printk("Partial: %s\n", text);
-                strcpy(previous, text);
+    for (;;) {
+        atomic_set(&oido_state, 10);
+        k_sem_take(&session_start, K_FOREVER);
+        k_msgq_purge(&audio);
+        atomic_clear(&capture_failed);
+        atomic_clear(&capture_done);
+        atomic_clear(&audio_frames);
+        tasr_nemo_stream_reset(stream);
+        tasr_seg_t seg;
+        tasr_seg_init(&seg, utterance, 16000 * 5);
+        printk("OIDO_SESSION_BEGIN\n");
+        atomic_set(&oido_state, 7);
+        k_thread_create(&capture_thread, capture_stack, K_THREAD_STACK_SIZEOF(capture_stack),
+                        capture, NULL, NULL, NULL, 4, 0, K_NO_WAIT);
+        int fed = 0, hearing = 0;
+        int16_t pcm[320];
+        char text[2048], previous[2048] = "";
+        while (!atomic_get(&capture_done) || k_msgq_num_used_get(&audio)) {
+            if (k_msgq_get(&audio, pcm, K_MSEC(100))) {
+                continue;
+            }
+            int complete = tasr_seg_feed(&seg, pcm, 320);
+            if (hearing && !seg.speech && !complete) {
+                tasr_nemo_stream_reset(stream);
+                fed = 0;
+                previous[0] = 0;
+            }
+            hearing = seg.speech;
+            if (!seg.speech && !complete) {
+                continue;
+            }
+            int have = complete ? complete : seg.n;
+            if (have > fed) {
+                tasr_nemo_stream_feed(stream, utterance + fed, have - fed);
+                fed = have;
+                tasr_nemo_stream_text(stream, text, sizeof(text));
+                if (strcmp(previous, text)) {
+                    printk("Partial: %s\n", text);
+                    strcpy(previous, text);
+                }
+            }
+            if (complete) {
+                tasr_nemo_stream_finish(stream, text, sizeof(text));
+                printk("Transcript: %s\n", text);
+                tasr_nemo_stream_reset(stream);
+                tasr_seg_next(&seg);
+                fed = hearing = 0;
+                previous[0] = 0;
             }
         }
-        if (complete) {
+        k_thread_join(&capture_thread, K_FOREVER);
+        /* Finish speech that was still in progress when stop was requested. */
+        if (fed > 0 || seg.speech) {
+            if (seg.n > fed) {
+                tasr_nemo_stream_feed(stream, utterance + fed, seg.n - fed);
+            }
             tasr_nemo_stream_finish(stream, text, sizeof(text));
             printk("Transcript: %s\n", text);
-            tasr_nemo_stream_reset(stream);
-            tasr_seg_next(&seg);
-            fed = hearing = 0;
-            previous[0] = 0;
         }
+        atomic_clear(&recording);
+        printk("OIDO_SESSION_END %s\n", atomic_get(&capture_failed) ? "capture_error" : "ok");
     }
-    printk("Oido stopped: capture failed or inference exceeded queue capacity\n");
 }
 
 void lablens_transcribe_start(void)
