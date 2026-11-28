@@ -38,3 +38,19 @@
 &dma { status = "okay"; };
 
 &led0 { status = "disabled"; };
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+/ {
+    session_buttons {
+        compatible = "gpio-keys";
+        session_button: session_button {
+            gpios = <&gpio0 1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+        };
+    };
+    session_leds {
+        compatible = "gpio-leds";
+        recording_led: recording_led {
+            gpios = <&gpio0 2 GPIO_ACTIVE_HIGH>;
+        };
+    };
+};

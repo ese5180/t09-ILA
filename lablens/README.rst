@@ -157,3 +157,29 @@ saved to lablens/output/transcripts with timestamped filenames. Partial text
 is displayed but not duplicated in the saved transcript. Interrupted sessions
 are marked incomplete. No raw audio is saved. Commands also work in Serial
 Monitor, but PC files are saved only when this terminal program is running.
+
+Session button and recording LED (v2.1.2)
+----------------------------------------
+Disconnect power before wiring the XIAO ESP32-S3 Sense:
+
+* Momentary normally-open button: D0 / GPIO1 to GND. The internal pull-up
+  is enabled; no external pull resistor is required. On a four-leg tactile
+  switch use contacts that are disconnected until pressed, not an internally
+  joined pair. Check continuity if unsure.
+* External LED: D1 / GPIO2 -> 330 ohm resistor -> LED anode (long leg).
+  Connect the cathode (short leg / flat side) to GND. GPIO uses 3.3 V logic;
+  do not connect these pins to 5 V.
+
+Wait for oido_status to report idle. Each press toggles a session; holding
+is ignored and contacts are debounced for 40 ms. The LED is on only while
+microphone capture is running, including its one-second warmup. It switches
+off when capture stops, although queued transcription may still be finishing.
+Presses during loading or transcript finalization are ignored. Terminal start
+and stop commands remain available. Keep oido_terminal.py running to save
+button-triggered sessions into output/transcripts on the PC.
+
+D0 and D1 avoid the camera, microphone, and SD pins in this board configuration.
+Use the external LED, not the onboard GPIO21 LED shared with SD chip select.
+Upload build/lablens-oido/lablens/zephyr/zephyr.signed.bin over BLE FOTA and
+confirm version 2.1.2+0 before the next reset. Physical switch/LED operation
+requires testing with the components connected.
