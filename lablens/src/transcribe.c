@@ -1,5 +1,8 @@
 /* Continuous onboard PDM capture and Oido v2B streaming transcription. */
 #include <string.h>
+#include <stdlib.h>
+#include <zephyr/shell/shell.h>
+#include <zephyr/sys/util.h>
 #include <ff.h>
 #include <esp_psram.h>
 #include <zephyr/kernel.h>
@@ -22,11 +25,78 @@ K_THREAD_STACK_DEFINE(inference_stack, 16384);
 static struct k_thread capture_thread, inference_thread;
 static struct k_msgq audio;
 static atomic_t capture_failed;
+static atomic_t oido_state, audio_frames;
+static size_t allocated_bytes, failed_bytes;
+static const char *const states[] = {
+    "not started", "checking PSRAM", "PSRAM mapping invalid", "loading SD model",
+    "SD model load failed", "initializing model", "model initialization failed",
+    "listening", "capture stopped", "insufficient memory"
+};
+static int cmd_oido_status(const struct shell *sh, size_t argc, char **argv)
+{
+    shell_print(sh, "Oido: %s; audio frames=%ld", states[atomic_get(&oido_state)],
+                (long)atomic_get(&audio_frames));
+    shell_print(sh, "Allocated=%u; failed request=%u", (unsigned)allocated_bytes, (unsigned)failed_bytes);
+    return 0;
+}
+SHELL_CMD_ARG_REGISTER(oido_status, NULL, "Show transcription state and captured frames",
+                       cmd_oido_status, 1, 0);
 static FATFS fat;
 static struct fs_mount_t mount = {
     .type = FS_FATFS, .mnt_point = "/SD:", .fs_data = &fat,
-    .flags = FS_MOUNT_FLAG_READ_ONLY,
+    .flags = FS_MOUNT_FLAG_NO_FORMAT,
 };
+
+/* Upload to a temporary file; publish only after reading back its checksum. */
+static struct fs_file_t upload;
+static bool uploading;
+static size_t uploaded;
+static int cmd_model(const struct shell *sh, size_t argc, char **argv)
+{
+    int err = 0;
+    if (!strcmp(argv[1], "begin") && argc == 2) {
+        if (uploading) { fs_close(&upload); uploading = false; }
+        fs_file_t_init(&upload);
+        err = fs_open(&upload, "/SD:/oido.tmp", FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
+        uploaded = 0;
+        uploading = !err;
+    } else if (!strcmp(argv[1], "chunk") && argc == 4 && uploading) {
+        uint8_t data[64];
+        char *end;
+        unsigned long offset = strtoul(argv[2], &end, 10);
+        size_t chars = strlen(argv[3]);
+        size_t n = hex2bin(argv[3], chars, data, sizeof(data));
+        if (*end || offset != uploaded || !n || chars != 2 * n || uploaded + n > MODEL_BYTES) {
+            err = -EINVAL;
+        } else {
+            ssize_t written = fs_write(&upload, data, n);
+            if (written != n) { err = written < 0 ? written : -EIO; }
+            else { uploaded += n; }
+        }
+    } else if (!strcmp(argv[1], "finish") && argc == 2 && uploading) {
+        err = fs_close(&upload);
+        uploading = false;
+        if (!err && uploaded != MODEL_BYTES) { err = -EINVAL; }
+        if (!err) { err = fs_open(&upload, "/SD:/oido.tmp", FS_O_READ); }
+        if (!err) {
+            uint8_t data[512];
+            uint32_t crc = 0;
+            size_t total = 0;
+            ssize_t n;
+            while ((n = fs_read(&upload, data, sizeof(data))) > 0) {
+                crc = crc32_ieee_update(crc, data, n);
+                total += n;
+            }
+            fs_close(&upload);
+            if (n < 0 || total != MODEL_BYTES || crc != MODEL_CRC) { err = -EIO; }
+        }
+        if (!err) { err = fs_rename("/SD:/oido.tmp", "/SD:/oido_v2b.tnm"); }
+    } else { err = -EINVAL; }
+    shell_print(sh, "MODEL %s %u %d", err ? "ERROR" : "OK", (unsigned)uploaded, err);
+    return err;
+}
+SHELL_CMD_ARG_REGISTER(model, NULL, "SD upload: begin | chunk offset hex | finish",
+                       cmd_model, 2, 2);
 
 /* The model and large work buffers live in the board's external PSRAM. */
 static void *model_alloc(size_t bytes, int kind)
@@ -38,11 +108,14 @@ static void *model_alloc(size_t bytes, int kind)
         p = shared_multi_heap_aligned_alloc(SMH_REG_ATTR_EXTERNAL, 16, size);
     }
     if (!p) {
+        failed_bytes = bytes;
+        atomic_set(&oido_state, 9);
         printk("Oido stopped: insufficient PSRAM for %u bytes\n", (unsigned)bytes);
         atomic_set(&capture_failed, 1);
         k_thread_abort(k_current_get());
         CODE_UNREACHABLE;
     }
+    allocated_bytes += bytes;
     p[0] = internal;
     memset(p + 4, 0, bytes);
     return p + 4;
@@ -136,6 +209,7 @@ static void capture(void *a, void *b, void *c)
                 dc += (samples[i] * 256 - dc) / 1024;
                 samples[i] = CLAMP(samples[i] - dc / 256, -32768, 32767);
             }
+            atomic_inc(&audio_frames);
             if (frames++ >= 50) {
                 /* Never conceal an audio gap if inference falls behind. */
                 err = k_msgq_put(&audio, block, K_NO_WAIT);
@@ -145,37 +219,45 @@ static void capture(void *a, void *b, void *c)
     }
     i2s_trigger(mic, I2S_DIR_RX, I2S_TRIGGER_DROP);
     atomic_set(&capture_failed, 1);
+    atomic_set(&oido_state, 8);
     printk("Oido capture stopped (%d); reset after resolving the error\n", err);
 }
 
 static void transcribe(void *a, void *b, void *c)
 {
+    atomic_set(&oido_state, 1);
     extern char _ext_ram_heap_start[], _ext_ram_heap_end[];
     intptr_t mapped;
     size_t mapped_size;
     if (esp_psram_get_mapped_region(&mapped, &mapped_size) ||
         (uintptr_t)_ext_ram_heap_start < (uintptr_t)mapped ||
         (uintptr_t)_ext_ram_heap_end > (uintptr_t)mapped + mapped_size) {
+        atomic_set(&oido_state, 2);
         printk("Oido: configured heap exceeds mapped PSRAM; transcription disabled\n");
         return;
     }
+    atomic_set(&oido_state, 3);
     printk("Oido: loading v2B from microSD\n");
     uint8_t *blob = load_model();
     if (!blob) {
+        atomic_set(&oido_state, 4);
         return;
     }
+    atomic_set(&oido_state, 5);
     tasr_nemo_t *model = tasr_nemo_load(blob, MODEL_BYTES);
     tasr_nemo_stream_t *stream = model ? tasr_nemo_stream_new(model, 8, 64, NULL) : NULL;
     if (!stream) {
+        atomic_set(&oido_state, 6);
         printk("Oido: model initialization failed\n");
         return;
     }
-    /* Eight seconds of capture headroom, twenty seconds per transcript segment. */
+    /* Eight seconds of capture headroom, five seconds per transcript segment. */
     char *queue = model_alloc(FRAME_BYTES * 400, 0);
     k_msgq_init(&audio, queue, FRAME_BYTES, 400);
-    int16_t *utterance = model_alloc(16000 * 20 * sizeof(int16_t), 0);
+    int16_t *utterance = model_alloc(16000 * 5 * sizeof(int16_t), 0);
     tasr_seg_t seg;
-    tasr_seg_init(&seg, utterance, 16000 * 20);
+    tasr_seg_init(&seg, utterance, 16000 * 5);
+    atomic_set(&oido_state, 7);
     k_thread_create(&capture_thread, capture_stack, K_THREAD_STACK_SIZEOF(capture_stack),
                     capture, NULL, NULL, NULL, 4, 0, K_NO_WAIT);
     printk("Oido ready: listening continuously, 16 kHz mono; speak after one second\n");

@@ -8,9 +8,9 @@ Run these commands from the repository root in PowerShell::
     $env:ZEPHYR_SDK_INSTALL_DIR = "$HOME/zephyr-sdk-1.0.1"
     $env:PATH = "$HOME/zephyrproject/.venv/Scripts;$env:PATH"
     west build --sysbuild -b xiao_esp32s3/esp32s3/procpu/sense -d build/lablens lablens
-    west flash -d build/lablens --esp-device COM8
+    west flash -d build/lablens --esp-device COM21
 
-Replace COM8 with the board port. Flash programs MCUboot and the application.
+Flash programs MCUboot and the application.
 The signing key at .keys/lablens-signing.pem is reused. Back it up privately.
 A fresh device can use a newly generated key with the upstream imgtool command::
 
@@ -24,8 +24,7 @@ Configuration
 Edit application settings and CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION in prj.conf.
 sysbuild.conf selects MCUboot, ECDSA-P256 signing and swap-with-revert.
 sysbuild/mcuboot.conf configures the separately compiled bootloader, including
-signature validation and serial recovery. These three configuration scopes
-cannot be combined into prj.conf. CMake needs no routine editing.
+signature validation and serial recovery. 
 
 The board's primary and secondary firmware slots reside in its external SPI NOR
 flash. app.overlay reserves a separate 128 KiB coredump region at 0x400000.
@@ -56,10 +55,10 @@ software version. Hardware version is mp and software type is zephyr-fw.
 
 Use the official Memfault CLI with your account environment variables to upload
 symbols and forward console exports. Read the device serial using the firmware's
-Memfault shell. Substitute its value for DEVICE_SERIAL::
+Memfault shell.
 
     memfault upload-mcu-symbols --software-type zephyr-fw --software-version 2.0.0+0 build/lablens/lablens/zephyr/zephyr.elf
-    memfault console --device-serial DEVICE_SERIAL --port COM8
+    memfault console --device-serial 1cdbd45c60d8 --port COM21
 
 Use the Memfault shell help to inspect commands, export collected chunks and
 trigger a controlled test fault. Confirm the reboot reason, heartbeat and decoded
@@ -70,7 +69,7 @@ lookup/download, SHA-256 checking and signature verification. It supports the
 required OTA management feature. It has no build or flash wrapper::
 
     python lablens/tools/releases.py upload build/lablens/lablens/zephyr/zephyr.signed.bin
-    python lablens/tools/releases.py fetch DEVICE_SERIAL 1.0.0+0
+    python lablens/tools/releases.py fetch 1cdbd45c60d8 1.0.0+0
 
 Configure MEMFAULT_PROJECT_KEY and the official CLI's account settings privately.
 Existing .keys/memfault-local.json settings are supported. Activate the Memfault
@@ -101,7 +100,14 @@ Continuous edge transcription (2.1.0)
 ------------------------------------
 
 Requires XIAO ESP32-S3 Sense with 8 MB PSRAM and a FAT32 microSD card.
-Copy models/oido_v2b.tnm to the card root as oido_v2b.tnm, then insert it.
+Insert the card in the board. After flashing, close Serial Monitor and transfer
+through USB from the repository root (no card reader required)::
+
+    C:/Users/Lori/zephyrproject/.venv/Scripts/python.exe lablens/tools/upload_model.py --port COM21 lablens/models/oido_v2b.tnm
+
+The uploader verifies the source SHA-256 and the firmware reads back the SD file
+and checks its size and CRC before publishing it. Reset after completion.
+An interrupted upload can be restarted. The card is never automatically formatted.
 The firmware reads the model from the card; transcripts appear on USB.
 Audio is continuously sampled but is not saved to disk.
 No network service is used for inference.
@@ -115,7 +121,7 @@ Close the serial monitor before flashing. Open it at 115200 baud afterwards.
 Expect 'Oido: loading v2B from microSD', followed by 'Oido ready'.
 Remain quiet for a second, then speak English. Look for 'Partial:' while speaking
 and 'Transcript:' after about 0.8 seconds of silence. A continuous utterance is
-split at 20 seconds. The microphone remains active between utterances.
+split at 5 seconds. The microphone remains active between utterances.
 
 The engine uses variant B, greedy CTC decoding, and the ESP32-S3 SIMD kernels.
 The optional language model is omitted to fit memory alongside BLE and Memfault.
