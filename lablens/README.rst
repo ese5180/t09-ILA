@@ -183,3 +183,12 @@ Use the external LED, not the onboard GPIO21 LED shared with SD chip select.
 Upload build/lablens-oido/lablens/zephyr/zephyr.signed.bin over BLE FOTA and
 confirm version 2.1.2+0 before the next reset. Physical switch/LED operation
 requires testing with the components connected.
+
+Versioned FOTA images
+---------------------
+Every normal west build exports the signed application to
+lablens/images/<CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION>.signed.bin, for example
+lablens/images/2.1.2+0.signed.bin. Change the version in prj.conf before building
+a new release. Rebuilding the same version replaces that version's image;
+other versions remain. Use these files for BLE FOTA. Zephyr retains its normal
+build-directory image for west flash and other tooling. No manual copy is needed.
