@@ -1,6 +1,4 @@
-# ESE5180: IoT Venture — Lab Action Recorder
-
-> **Wireless demo hardware update:** The demo uses the **Seeed Studio XIAO ESP32-S3 Sense**, running Zephyr, with timestamped simulated experiment events and signed MCUboot FOTA over BLE to a phone/computer (version 1 to version 2 BLE update demonstrated; failure-path validation remains). See [wireless-demo setup and event format](wireless-demo/README.rst). Earlier nRF52840 planning sections below have not yet been reconciled with this hardware choice.
+# ESE5180: IoT Venture — LabLens
 
 **Team Number:** 9
 
@@ -16,43 +14,20 @@
 
 https://github.com/ese5180/t09-ILA
 
-## Wireless Demo
-(3.5.1)
-Boot Process 
-1. Power on / Reset
-2. ESP32-S3 ROM starts MCUboot.
-3. MCUboot checks image integrity and signature.
-4. Boot the valid application.
-
-Wireless Firmware Update (OTA)
-
-1. Phone connects via authenticated BLE to the application's MCUmgr service
-2. Firmware is uploaded to the secondary external-flash slot
-3. Mark the update for TEST.
-4. Reset the device.
-5. MCUboot validates and swaps images.
-6. The new application runs.
-
-If the new application confirms it is healthy, keep the update permanently.
-If the device resets without confirmation, MCUboot reverts to the previous application. 
-
-
-Our bootloader is 52.6 KiB. Our existing application code is 419.3 KiB. The application receives the firmware through its MCUmgr service over BLE and writes it into the secondary flash slot. BLE transports the firmware from the phone to the XIAO. BLE was chosen because it works directly with a nearby phone, and it does not require Wi-Fi network provisioning. The downloaded firmware images are stored in the secondary partition of the onboard external SPI NOR flash. \\
-If there is an invalid signature, then the MCU boot will reject it because it verifies it with the public key. If there is a corrupted firmware download, then the image hash and signature validation will detect it. 
-
 ## Concept Development
+
+### Description
+
+Magic Hands helps researchers reconstruct experimental decisions that are easy to lose between bench work and writing up results. Its purpose is to reduce documentation effort and make deviations easier to review when troubleshooting or repeating an experiment.
 
 ### Product Function
 
-Researchers performing laboratory experiments need to document what happened, when it happened, and which samples and protocol steps were involved. Our project is an affordable, attachable lab recorder that combines camera observations, spoken notes, and physical step markers into a timestamped experiment record. It uses a Seeed Studio XIAO nRF52840 as its BLE-enabled controller, with camera and microphone hardware appropriate to the selected board variant.
+Researchers performing laboratory experiments need to document what happened, when it happened, and which samples and protocol steps were involved. Our project is an affordable, attachable lab recorder that combines camera observations, spoken notes, and physical step markers into a timestamped experiment record. It uses a Seeed Studio XIAO ESP32-S3 Sense with an ESP32-S3 processor, 8 MB PSRAM, Wi-Fi, BLE 5, and a Sense expansion board containing the camera, digital microphone, and microSD slot.
 
-The proposed system uses local edge processing to identify broad hand and object movements over a few seconds, including hand movement, pipette movement, tube handling, and periods of inactivity. The researcher presses a button to start or stop recording and mark protocol steps; a NeoPixel indicates recording and device status. A nearby phone or computer receives event records over BLE and associates them with experiment, sample, and protocol identifiers. Cloud services transcribe uploaded verbal notes and analyze the timeline against the protocol, with researcher review before observations become confirmed records.
+The proposed system uses local edge processing to identify broad hand and object movements over a few seconds, including hand movement, pipette movement, tube handling, and periods of inactivity. The researcher presses a button to start or stop recording and mark protocol steps; a status LED indicates recording and device status. A nearby computer receives event records over BLE and associates them with experiment, sample, and protocol identifiers. Cloud services transcribe uploaded verbal notes and analyze the timeline against the protocol, with researcher review before observations become confirmed records.
 
 The vision design targets 160 × 160 or 224 × 224 model inputs at a few analyzed frames per second. A lightweight detector would locate relevant objects, while a short history of positions, motion features, and confidence scores would support coarse tracking and action classification over approximately two to three seconds. Recognizing a pipetting-like movement does not establish that liquid was transferred or that a particular volume was dispensed. An unknown state and researcher corrections are part of the intended workflow.
 
-**Hardware feasibility:** The XIAO nRF52840 has a 64 MHz Cortex-M4F processor and 256 KB RAM. The nRF52840 Sense variant adds a PDM microphone and IMU; the standard nRF52840 needs an external microphone. Both require additional camera hardware. These distinctions are documented in [Seeed's XIAO nRF52840 guide](https://wiki.seeedstudio.com/XIAO_BLE/). Earlier ESP32-S3 vision expectations do not establish performance on this board. The camera interface, model size, resolution, and simultaneous audio/BLE/storage workload must be validated; a separate local vision processor may be needed to meet the original vision targets.
-
-The project is at the concept/prototype-planning stage. Action-recognition accuracy, sustained frame rate, power consumption, and battery runtime have not yet been measured.
 
 ### Target Market & Demographics
 
@@ -73,91 +48,80 @@ The project is at the concept/prototype-planning stage. Action-recognition accur
 
 1. Proposed initial deployment: University research and teaching laboratories in the Philadelphia area, followed by other U.S. research settings after pilot validation.
 2. The first prototype would attach to a stable bench fixture or stand with a clear view of a small working area. A consistent camera position makes it easier to distinguish object motion from camera motion.
-3. A nearby BLE-capable phone or computer would collect events and provide the internet connection for cloud processing. The nRF52840 itself does not provide Wi-Fi.
+3. A nearby BLE-capable computer collects events and provides the internet connection for cloud processing. The XIAO ESP32-S3 Sense supports Wi-Fi, while this design uses BLE for device-to-computer communication.
 4. Wearable mounting is a future option requiring separate testing because researcher movement, occlusion, and changing viewpoints complicate recognition.
 
 #### How large is the market you’re targeting, in US dollars?
 
-1. **TAM: To be determined.** Calculate eligible laboratory sites × expected devices per site × validated device price, with optional software revenue reported separately.
-2. **SAM: To be determined.** Restrict the calculation to laboratories with observable bench workflows, suitable recording policies, and purchasing channels the team can serve.
-3. No verified lab counts, device price, or subscription price have been established. The earlier museum and clothing-scanner market estimates do not apply to this product. Dollar estimates will be added after market research, BOM costing, and interviews.
+These hardware-only estimates use a U.S. market boundary, one device per eligible worker, and an assumed $50 selling price for sizing. Software revenue is excluded.
+
+1. **TAM — $12.20 million.** 243,950 workers (167,760 medical scientists + 76,190 biological technicians) × $50. These May 2024 occupational counts provide a proxy for potential users; actual bench-work eligibility requires validation. [BLS employment data](https://www.bls.gov/news.release/archives/ocwage_04022025.htm)
+2. **SAM — $2.44 million.** Assume 20% of that workforce has suitable bench workflows, recording policies, and purchasing access, giving 48,790 users × $50. The 20% eligibility factor is a team planning assumption applied to the same BLS base. [BLS employment data](https://www.bls.gov/news.release/archives/ocwage_04022025.htm)
 
 #### How much of that market do you expect to capture, in US dollars?
 
-1. **SOM: To be determined following pilot recruitment and pricing validation.**
-2. Estimate initial revenue as reachable purchasing labs × devices purchased per lab × device price, plus any validated first-year software revenue.
-3. The initial focus is a small local pilot to measure documentation value, recognition reliability, and willingness to pay. No lab commitments, sales volumes, or revenue forecasts are claimed yet.
+**Five-year SOM stretch target — $750,000 in cumulative hardware revenue.** This requires 15,000 devices at the assumed $50 selling price, equivalent to 1,500 laboratory customers purchasing an average of 10 devices. We would begin with Philadelphia pilots and expand nationally through departmental purchases and laboratory-equipment distributors. Customer count, order size, price, and distribution access are planning assumptions.
+
+The U.S. workforce base includes 243,950 medical scientists and biological technicians, so 15,000 devices would represent approximately **6.1% of TAM and 30.7% of our assumed SAM**. Benchling reports having provided free access to more than 200,000 scientists across 7,500+ universities and research institutions since 2012, demonstrating the scale of adoption possible for research-documentation tools. Its international, free-software adoption provides context only; paid hardware conversion still requires pilot purchases and procurement evidence. The $750,000 figure is an ambitious five-year target whose feasibility remains to be validated. [BLS workforce data](https://www.bls.gov/news.release/archives/ocwage_04022025.htm), [Benchling adoption](https://www.benchling.com/academic)
+
+
+#### What is the proposed materials cost?
+
+**Approximately $35 per USB-powered prototype.** Budget $13.99 for the XIAO ESP32-S3 Sense (camera, microphone, and microSD slot included), $7 for a 32 GB microSDHC card, $1 for the button, $1 for a status LED and resistor, $3 for wiring/connectors, $4 for enclosure material, and $5 for a USB cable/power supply, totaling $34.99. All amounts except the board price are planning allowances. This materials estimate excludes labor, shipping, tax, and software. [Seeed board price](https://www.seeedstudio.com/XIAO-ESP32S3-Sense-p-5639.html)
 
 #### What competitors are already in the space?
 
-1. **Benchling Notebook**
-   - Provides an electronic workspace for documenting experiments and managing research information. [Product information](https://www.benchling.com/notebook)
-   - Proposed differentiation: An attachable capture device that creates timestamped movement observations and spoken-note records at the bench. It could complement existing notebook workflows; no integration is implemented yet.
-2. **LabArchives**
-   - Provides electronic lab notebooks for organizing and sharing scientific data. [Product information](https://www.labarchives.com/)
-   - Proposed differentiation: Physical recording controls and local sensing that help capture an experiment as it happens, with reviewed records available for later documentation.
-3. **Manual lab notebooks, voice recorders, and general-purpose video cameras**
-   - Alternative ways to document procedures, observations, and recordings.
-   - Proposed differentiation: Combine coarse action events, verbal notes, sample context, and protocol-step markers in one synchronized timeline.
-4. **Core differentiation**
-   - Affordable, attachable hardware with simple physical controls.
-   - Local processing of broad movements over time, subject to hardware validation.
-   - BLE synchronization of compact experiment events.
-   - Cloud transcription and protocol analysis linked to researcher-reviewed records.
-   - Explicit distinction between inferred actions and confirmed experimental observations.
+Prices are in USD and were checked November 17, 2026.
+
+1. **Benchling Notebook** — Electronic experiment documentation and molecular biology tools. Academic plan costs **$0** for eligible academic users. [Benchling academic plan](https://www.benchling.com/academic)
+2. **LabArchives** — Electronic notebooks for organizing and sharing research data. A limited free plan costs **$0**; Professional costs **$330 per academic user/year** or **$575 per corporate user/year**. [LabArchives pricing](https://www.labarchives.com/pricing)
+3. **Manual notebooks and standalone recording tools** — Paper records and audio/video recordings provide alternative ways to document experiments. Budget **$10–$25 per paper notebook** as a planning allowance. A **Sony ICD-PX370 voice recorder costs $74.99**; a **GoPro HERO camera launched at $199.99** (historical list price). [Sony price](https://electronics.sony.com/audio/walkman-digital-recorders/audio-digital-voice-recorders/p/icdpx370), [GoPro launch price](https://gopro.com/en/us/news/hero-tiny-4k-gopro-camera-now-shipping)
 
 ### Stakeholders
 
-1. Planned primary stakeholders: Bench researchers, lab technicians, graduate students, and teaching-lab instructors who can evaluate useful event categories and documentation effort.
-2. Planned purchasing stakeholders: Principal investigators, lab managers, department administrators, and shared-facility managers who can assess cost and deployment needs.
-3. Planned operational stakeholders: Institutional IT and data-governance staff who can advise on access, storage, recording policies, and cloud use.
-4. Interviews should validate camera placement, pipette/tube visibility, acceptable recording practices, sample identification, and the value of automated timelines. No completed interviews or commitments specific to this lab-recorder concept have been documented.
+We spoke with teaching assistants and researchers who conduct wet-lab research, including Mihiar Wannousse, Rose Kim, and Makayla Cheng. Our conversations with Makayla Cheng and Rose Kim revealed that small, undocumented technique differences can cause inconsistent results, while gloves, contamination concerns, and long experiments make real-time written notes impractical. Their feedback steered Magic Hands toward hands-free voice recording synchronized with video, with computer vision focused on visible movements and broad technique differences rather than microscopic pipetting details. We prioritized graduate researchers as primary users, identified training value for undergraduates, and recognized the need for flexible device placement across benches and contamination zones.
 
 ### System-Level Diagrams
 
 ```mermaid
 flowchart LR
-    subgraph Device[Attachable lab recorder]
-        Camera[External camera] --> Vision[Local vision processing: hardware to validate]
-        Vision --> MCU[XIAO nRF52840: session control and event logging]
-        Mic[External microphone or Sense onboard PDM microphone] --> MCU
-        Button[Start-stop and step-marker button] --> MCU
-        MCU --> LED[NeoPixel status]
-        MCU --> SD[External microSD module: events and bounded media]
+    subgraph Power["Power"]
+        USB["5 V USB power supply"]
     end
-    MCU <-->|BLE: controls, status, events| Companion[Phone or computer]
-    SD -->|SD reader: bulk media import| Companion
-    Companion <-->|Internet| Cloud[Cloud transcription and protocol analysis]
-    Companion --> Record[Researcher review and experiment record]
+    subgraph Input["Input"]
+        Button["Tactile push button<br/>Start / stop"]
+    end
+    XIAO["Seeed Studio XIAO ESP32-S3 Sense<br/>ESP32-S3 · 8 MB PSRAM · Wi-Fi + BLE 5<br/>Included camera, microphone, microSD slot<br/>and 5 V to 3.3 V power regulation"]
+    subgraph Output["Output and storage"]
+        LED["RGB status LED"]
+        Card["32 GB microSDHC card"]
+    end
+    USB -->|"5 V via USB-C"| XIAO
+    Button -->|"GPIO input"| XIAO
+    XIAO -->|"GPIO control"| LED
+    XIAO <-->|"SPI via included slot"| Card
+
+    classDef hardware fill:#dceaf5,stroke:#426782,color:#172b3a,stroke-width:1.5px
+    class USB,Button,XIAO,LED,Card hardware
+    style Power fill:#f7fafc,stroke:#9aafbf
+    style Input fill:#f7fafc,stroke:#9aafbf
+    style Output fill:#f7fafc,stroke:#9aafbf
 ```
 
-The system consists of three primary components:
-
-1. **Attachable lab recorder**
-   - Uses a XIAO nRF52840 controller with BLE; Zephyr is the proposed firmware platform.
-   - Requires an external camera or camera/vision module. Direct nRF52840 inference versus an additional local vision processor remains an engineering decision to validate.
-   - Captures voice notes using an external microphone, or the onboard PDM microphone if the Sense variant is used.
-   - Accepts button input, displays device state, and stores timestamped events and bounded media through an external microSD module.
-   - Maintains short feature histories for action classification rather than requiring full-resolution video sequences in RAM.
-2. **Companion phone or computer**
-   - Configures experiment, researcher, sample, and protocol identifiers and synchronizes session time.
-   - Receives BLE event notifications and acknowledges stored records for reliable reconnection.
-   - Imports media from the microSD card for the initial bulk-transfer workflow. A USB transfer implementation is a possible later addition; continuous raw media streaming over BLE is outside the initial scope.
-   - Uploads selected recordings, displays transcripts and inferred events, and captures researcher corrections.
-3. **Cloud processing and experiment records**
-   - Transcribes uploaded verbal notes and compares the event timeline with the selected protocol.
-   - Retains links among events, media, samples, protocol steps, and researcher corrections.
-   - Provides results for review rather than treating inferred movement as proof of protocol compliance.
+```mermaid
+flowchart LR
+    Hand1["Magic Hand 1<br/>XIAO ESP32-S3 Sense"] <-->|"BLE commands, status, events"| Computer["Computer<br/>Session management and record review"]
+    Hand2["Magic Hand 2<br/>XIAO ESP32-S3 Sense"] <-->|"BLE commands, status, events"| Computer
+    Hand3["Magic Hand 3<br/>XIAO ESP32-S3 Sense"] <-->|"BLE commands, status, events"| Computer
+    Computer <-->|"Internet / HTTPS"| Cloud["Cloud transcription<br/>and protocol analysis"]
+```
 
 ### Security Requirements Specification
 
-##### Overview
 
 The security system shall restrict access to experiment recordings and device controls, protect data during transfer and storage, and preserve the provenance of model predictions and researcher corrections. Recording must be deliberate and visibly indicated.
 
 ##### Definitions / Abbreviations
-
-**BLE:** Bluetooth Low Energy, used for communication between the recorder and its companion device.
 
 **Authorized companion:** A phone or computer permitted to control a recorder and access its experiment records.
 
@@ -167,56 +131,32 @@ The security system shall restrict access to experiment recordings and device co
 
 | ID | Description |
 |----|-------------|
-| SEC-01 | The recorder shall restrict recording controls and experiment-data access to authorized companion devices using authenticated pairing and encrypted BLE communication. |
-| SEC-02 | The system shall use authenticated, encrypted cloud connections and detect corrupted or incomplete transferred records. |
-| SEC-03 | The system shall define and implement access, retention, deletion, and storage-protection policies for local media and cloud records before deployment. |
-| SEC-04 | The recorder shall accept only verified firmware updates from an authorized source. |
-| SEC-05 | The recorder shall require deliberate session start/stop input and visibly indicate when recording is active. |
-| SEC-06 | The system shall preserve original predictions and their provenance alongside researcher corrections. |
+| SEC-01 | The recorder shall accept only verified firmware updates from an authorized source. |
+| SEC-02 | The system shall preserve original predictions and their provenance alongside researcher corrections. |
+| SEC-03 | The system shall use authenticated, encrypted cloud connections and detect corrupted or incomplete transferred records. |
+| SEC-04 | The recorder shall restrict recording controls and experiment-data access to authorized companion devices using authenticated pairing and encrypted BLE communication. |
 
 ### Hardware Requirements Specification
 
 ##### Overview
 
-The hardware shall provide BLE communication, physical controls, status indication, audio capture, camera input, local storage, and power for an affordable, attachable lab recorder. The selected controller is the XIAO nRF52840; external camera and storage hardware are required. The exact standard/Sense variant and vision-processing hardware must be confirmed before finalizing the BOM.
-
-| Planned item | Purpose and selection notes |
-|--------------|-----------------------------|
-| XIAO nRF52840 development board | BLE controller for session management, event logging, and lightweight processing. Use Sense-specific peripherals only if that variant is installed. |
-| External camera or camera/vision module — to be selected | Capture lab movements; confirm interface, driver support, buffering, and whether local inference requires its own processor. 
-| PDM digital microphone | External on the standard board; included on the Sense variant. |
-| External microSD interface module | Provide compatible card access; the XIAO nRF52840 has no onboard microSD slot. |
-| 32 GB microSDHC card, Class 10, with SD adapter | Store events and bounded audio/video recordings; verify filesystem and driver compatibility. |
-| Tactile push button | Start/stop recording and mark protocol steps using distinct press gestures. |
-| NeoPixel Mini Button PCB — pack of 5 | Use one pixel to indicate ready, recording, synchronization, and error states. |
-| 3D-printed enclosure | Provide attachment and camera/microphone openings; adapt mechanical files for the selected nRF52840 board and added modules. |
-| Power supply — to be selected | Begin with USB bench power; select a battery after measuring the complete system's power consumption. |
+The hardware shall use the Seeed Studio XIAO ESP32-S3 Sense for local processing and BLE communication with a computer. Its Sense expansion board provides the camera, digital microphone, and microSD slot. A 32 GB microSDHC card stores experiment recordings. A push button controls recording start/stop, and an LED indicates device status. 
 
 ##### Functionality
 
 | ID | Description |
 |----|-------------|
-| HRS-01 | The recorder shall use the XIAO nRF52840 as its BLE controller, with firmware and pin assignments validated for the selected board variant. |
-| HRS-02 | The recorder shall include a compatible external camera or camera/vision module; the capture and inference design shall be selected through memory and latency measurements. |
-| HRS-03 | The recorder shall include a microphone for verbal notes, external for the standard board or onboard for the Sense variant. |
-| HRS-04 | The recorder shall include an external microSD interface and 32 GB card for event storage and bounded media buffering. |
-| HRS-05 | The recorder shall include a tactile button and NeoPixel for recording controls, protocol-step marking, and visible device state. |
-| HRS-06 | The enclosure shall support stable attachment with an unobstructed camera view and microphone opening. |
-| HRS-07 | The team shall measure power, thermal behavior, and achievable recording runtime with camera, audio, storage, and BLE operating together before specifying a battery-life claim. |
+| HRS-01 | The recorder shall use the XIAO ESP32-S3 Sense with 8 MB PSRAM for processing and BLE communication with a computer. |
+| HRS-02 | The recorder shall use the included camera to capture experiment observations. |
+| HRS-03 | The recorder shall use the included PDM digital microphone for verbal notes. |
+| HRS-04 | The recorder shall use the included microSD slot and a 32 GB microSDHC card for event storage and media buffering. |
+| HRS-05 | The recorder shall include a tactile button and status LED for recording controls, protocol-step marking, and visible device state. |
 
 ### Software Requirements Specification
 
 ##### Overview
 
-The software shall manage experiment sessions, capture verbal notes and manual step markers, and evaluate broad hand and object movements over short time windows. It shall synchronize compact records over BLE and support cloud transcription and protocol analysis through a companion phone or computer.
-
-For this controller, the recommended starting sample is [Zephyr's Bluetooth Peripheral sample](https://github.com/zephyrproject-rtos/zephyr/blob/main/samples/bluetooth/peripheral/README.rst), using the configuration described in the [XIAO BLE board documentation](https://docs.zephyrproject.org/latest/boards/seeed/xiao_ble/doc/index.html). Establish BLE connectivity and button-generated events first, then add storage, audio, and the selected camera subsystem. 
-
-The vision prototype should first distinguish activity from inactivity, then evaluate hand/pipette detection and coarse tracking. A rolling two-to-three-second history of object positions and motion features can feed a state machine or small temporal classifier. Evaluate 160 × 160 inputs before 224 × 224, reducing resolution or using an attached vision processor if necessary. These are experimental targets, not demonstrated nRF52840 capabilities.
-
-##### Users
-
-Bench researchers, laboratory technicians, students, instructors, and lab managers. Researchers review and correct inferred events and transcripts before using them as final experiment documentation.
+The software shall manage experiment sessions, capture verbal notes and manual step markers, and evaluate broad hand and object movements over short time windows. It shall synchronize compact records over BLE and support cloud transcription and protocol analysis through a companion computer.
 
 ##### Definitions / Abbreviations
 
@@ -234,21 +174,41 @@ Bench researchers, laboratory technicians, students, instructors, and lab manage
 
 | ID | Description |
 |----|-------------|
-| SRS-01 | The firmware shall support explicit session start/stop and manual protocol-step markers, with debounced button input and corresponding NeoPixel states. |
-| SRS-02 | The system shall associate each session with experiment, researcher, device, sample, and protocol/version identifiers. |
-| SRS-03 | The local vision subsystem shall target a few analyzed frames per second at 160 × 160 or 224 × 224 model inputs, with actual resolution, throughput, and peak memory measured on the selected hardware. |
-| SRS-04 | The local vision subsystem shall evaluate activity/inactivity, hand and pipette movement, and tube handling over short time windows, reporting uncertain observations as unknown and pipetting-like motion as an inference. |
-| SRS-05 | Each event shall include a unique event ID, session ID, device-relative timestamp, synchronized wall-clock time when available, event type, source, and applicable confidence, protocol-step, and media references. |
-| SRS-06 | The recorder shall capture voice notes and bounded media files, report capture or storage errors, and avoid silently overwriting unsynchronized experiment records. |
-| SRS-07 | BLE shall carry session commands, status, time synchronization, and compact events. Local logging shall continue through disconnection within storage limits, with acknowledgments and duplicate detection on reconnection. |
-| SRS-08 | The companion shall support media import from microSD and authorized cloud upload; BLE event synchronization shall not be treated as a completed audio/video upload. |
-| SRS-09 | Cloud processing shall generate transcripts and protocol-related observations for researcher review, preserving corrections and links to source records. |
-| SRS-10 | Validation shall measure missed actions, false positives, tracking failures, end-to-end latency, audio continuity, and concurrent SD/BLE performance using labeled lab sessions with varied lighting, gloves, and occlusion. |
+| SRS-01 | The local vision subsystem shall evaluate activity/inactivity, hand and pipette movement, and tube handling over short time windows, reporting uncertain observations as unknown and pipetting-like motion as an inference. |
+| SRS-02 | Each event shall include a unique event ID, session ID, device-relative timestamp, synchronized wall-clock time when available, event type, source, and applicable confidence, protocol-step, and media references. |
+| SRS-03 | BLE shall carry session commands, status, time synchronization, and compact events. Local logging shall continue through disconnection within storage limits, with acknowledgments and duplicate detection on reconnection. |
+| SRS-04 | Cloud processing shall generate transcripts and protocol-related observations for researcher review, preserving corrections and links to source records. |
 
-## Wireless demo and signed firmware updates (section 3.5)
+### [Power Budget](https://docs.google.com/spreadsheets/d/1H4lSXWQobiErw9Uh37TXgyYLKgs5BQJgYerNBNYLFcs/edit?gid=2020998309#gid=2020998309)
 
-See [build, boot process, flash layout, and phone update instructions](wireless-demo/README.rst)
-for measured sizes, configuration, and update procedures.
-The application uses the ESP32-S3 Sense, not the nRF52840 described in earlier planning sections.
-Firmware v1 and v2 build and verify locally; a phone-based update to v2 has been observed.
-Hardware signature rejection and unconfirmed-update rollback remain to be demonstrated. Private signing keys are excluded from Git.
+### [Hardware BOM](https://docs.google.com/spreadsheets/d/1H4lSXWQobiErw9Uh37TXgyYLKgs5BQJgYerNBNYLFcs/edit?gid=2071228825#gid=2071228825)
+
+### [Software BOM](https://docs.google.com/spreadsheets/d/1H4lSXWQobiErw9Uh37TXgyYLKgs5BQJgYerNBNYLFcs/edit?gid=1647301774#gid=1647301774)
+
+## Wireless Demo
+(3.5.1)
+Boot Process
+1. Power on / Reset
+2. ESP32-S3 ROM starts MCUboot.
+3. MCUboot checks image integrity and signature.
+4. Boot the valid application.
+
+Wireless Firmware Update (OTA)
+
+1. Phone connects via authenticated BLE to the application's MCUmgr service
+2. Firmware is uploaded to the secondary external-flash slot
+3. Mark the update for TEST.
+4. Reset the device.
+5. MCUboot validates and swaps images.
+6. The new application runs.
+
+If the new application confirms it is healthy, keep the update permanently.
+If the device resets without confirmation, MCUboot reverts to the previous application.
+
+
+Our bootloader is 52.6 KiB. Our existing application code is 419.3 KiB. The application receives the firmware through its MCUmgr service over BLE and writes it into the secondary flash slot. BLE transports the firmware from the phone to the XIAO. BLE was chosen because it works directly with a nearby phone, and it does not require Wi-Fi network provisioning. The downloaded firmware images are stored in the secondary partition of the onboard external SPI NOR flash. \\
+If there is an invalid signature, then the MCU boot will reject it because it verifies it with the public key. If there is a corrupted firmware download, then the image hash and signature validation will detect it.
+
+## Firmware build and management
+
+The maintained signed BLE/MCUboot and Memfault application is in [lablens](lablens/README.rst). That README contains direct west build/flash commands, configuration scopes and validation steps.
