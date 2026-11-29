@@ -192,3 +192,64 @@ lablens/images/2.1.2+0.signed.bin. Change the version in prj.conf before buildin
 a new release. Rebuilding the same version replaces that version's image;
 other versions remain. Use these files for BLE FOTA. Zephyr retains its normal
 build-directory image for west flash and other tooling. No manual copy is needed.
+
+Standalone button control (v2.1.3)
+---------------------------------
+The MCU initializes the button and recording worker at boot, independently of
+Bluetooth and the PC terminal. Once the model is ready, D0 toggles capture.
+USB prints Button: START requested / Button: STOP requested, followed by
+Microphone: recording started / Microphone: recording stopped. A press while
+loading or finalizing reports Button: not ready with the current state.
+Closing oido_terminal.py no longer stops recording. Use the physical button or
+explicit oido_stop command. A connected serial monitor only displays messages;
+the Python terminal is needed only for an additional PC copy. Firmware v2.1.4
+also saves every session on the SD card without a connected logger.
+
+Automatic SD transcripts (v2.1.4)
+---------------------------------
+Each button- or shell-started session creates /SD:/SESSIONS/S0000001.TXT,
+then the next unused numbered filename. Existing sessions are never truncated.
+Names use FAT 8.3 format so no long-filename support is needed. Files contain
+the firmware version, start uptime (not wall-clock time), final transcript
+segments, and END: ok or END: capture_error. Missing END means incomplete.
+Each final segment is synced to the card. Sudden power loss may still lose
+pending speech or damage the filesystem; wait for SD saved before removing power.
+
+The microphone will not start if the session file cannot be created. A later
+write/sync failure stops capture and reports storage_error. The SD remains
+unformatted and no existing files are deleted. Only text, not raw audio, is saved.
+
+After installing and confirming the new FOTA image, use any USB serial monitor::
+
+    sd_ls
+    sd_ls /SD:/SESSIONS
+    sd_cat /SD:/SESSIONS/S0000001.TXT
+
+sd_ls lists names and byte sizes (default: card root). sd_cat displays a session
+text file. Finish the session before browsing; reads are rejected while saving.
+This does not expose the card as a Windows drive. You can copy displayed text,
+or power down and use an SD reader if available. The existing oido_terminal.py
+still saves a second copy under lablens/output/transcripts when it is running.
+
+FOTA payload: lablens/images/2.1.4+0.signed.bin. This change is built separately
+in build/lablens-sd-sessions to avoid the earlier incomplete build directory.
+
+Session timing and clearing saved text (v2.1.5)
+---------------------------------------------
+Each final transcript line has [start_seconds.milliseconds - end_seconds.milliseconds s]
+relative to the start of the saved session. Timing uses the captured audio sample
+position, including the one-second microphone warmup, rather than when slow
+inference finishes. Ranges describe segments and may include pre-roll and trailing
+silence; they are not word-level forced alignment or wall-clock dates.
+The SD footer contains Session elapsed in milliseconds through finalization,
+and the serial OIDO_SESSION_END marker includes elapsed_ms. PC copies retain
+these timestamped transcript lines and the completion marker.
+
+To permanently clear generated session transcripts after stopping recording::
+
+    sd_clear_sessions CONFIRM
+
+This only removes S0000001.TXT-style files directly in /SD:/SESSIONS. It does
+not remove subdirectories, unrelated filenames, or oido_v2b.tnm. Active sessions
+block clearing. After a successful clear, numbering restarts at 1. The command
+reports the count deleted and any error; deletion is irreversible.

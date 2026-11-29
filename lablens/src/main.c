@@ -81,6 +81,8 @@ int main(void)
 {
  int err;
 
+ /* Local recording controls run even if Bluetooth initialization fails. */
+ lablens_transcribe_start();
  err = bt_conn_auth_cb_register(&auth_cb);
  if (err) {
   printk("Authentication callback failed: %d\n", err);
@@ -107,7 +109,6 @@ int main(void)
  /* Operator confirms a test update via MCUmgr after checking firmware health.
   * No automatic confirmation: an unconfirmed image reverts on next reset.
   */
- lablens_transcribe_start();
  k_sleep(K_FOREVER);
  return 0;
 }

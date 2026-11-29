@@ -1,6 +1,7 @@
 /* Continuous onboard PDM capture and Oido v2B streaming transcription. */
 #include <string.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <zephyr/shell/shell.h>
 #include <zephyr/sys/util.h>
 #include <ff.h>
@@ -15,6 +16,7 @@
 #include "tinyasr.h"
 #include "tasr_nemo.h"
 #include "tasr_seg.h"
+#include "transcript_store.h"
 
 #define FRAME_BYTES 640
 #define MODEL_BYTES 5931424
@@ -30,6 +32,7 @@ K_SEM_DEFINE(session_start, 0, 1);
 K_MUTEX_DEFINE(session_control);
 static atomic_t oido_state, audio_frames;
 static size_t allocated_bytes, failed_bytes;
+static uint64_t capture_offset_ms;
 static const char *const states[] = {
     "not started", "checking PSRAM", "PSRAM mapping invalid", "loading SD model",
     "SD model load failed", "initializing model", "model initialization failed",
@@ -89,9 +92,13 @@ static void button_debounced(struct k_work *work)
         if (atomic_get(&recording)) {
             atomic_clear(&recording);
             atomic_set(&oido_state, 12);
+            printk("Button: STOP requested; finishing queued audio\n");
         } else if (atomic_cas(&oido_state, 10, 11)) {
             atomic_set(&recording, 1);
+            printk("Button: START requested\n");
             k_sem_give(&session_start);
+        } else {
+            printk("Button: not ready (%s)\n", states[atomic_get(&oido_state)]);
         }
     }
     button_down = pressed;
@@ -271,6 +278,8 @@ static void capture(void *a, void *b, void *c)
         err = i2s_trigger(mic, I2S_DIR_RX, I2S_TRIGGER_START);
     }
     if (led_ready) { gpio_pin_set_dt(&record_led, !err); }
+    if (!err) { printk("Microphone: recording started\n"); }
+    capture_offset_ms = transcript_elapsed_ms();
     unsigned frames = 0;
     int32_t dc = 0;
     while (!err && atomic_get(&recording) && !atomic_get(&capture_failed)) {
@@ -299,12 +308,26 @@ static void capture(void *a, void *b, void *c)
     }
     i2s_trigger(mic, I2S_DIR_RX, I2S_TRIGGER_DROP);
     if (led_ready) { gpio_pin_set_dt(&record_led, 0); }
+    printk("Microphone: recording stopped\n");
     if (err) {
         atomic_set(&capture_failed, 1);
         atomic_set(&recording, 0);
         printk("Oido capture stopped (%d)\n", err);
     }
     atomic_set(&capture_done, 1);
+}
+
+/* Audio sample position gives segment times even when inference is delayed. */
+static int emit_transcript(const char *text, uint64_t samples, int segment_samples)
+{
+    uint64_t start = capture_offset_ms + (samples - segment_samples) / 16;
+    uint64_t end = capture_offset_ms + samples / 16;
+    char line[2144];
+    snprintf(line, sizeof(line), "[%llu.%03llu - %llu.%03llu s] %s",
+             (unsigned long long)(start / 1000), (unsigned long long)(start % 1000),
+             (unsigned long long)(end / 1000), (unsigned long long)(end % 1000), text);
+    printk("Transcript: %s\n", line);
+    return transcript_line(line);
 }
 
 static void transcribe(void *a, void *b, void *c)
@@ -342,6 +365,11 @@ static void transcribe(void *a, void *b, void *c)
     for (;;) {
         atomic_set(&oido_state, 10);
         k_sem_take(&session_start, K_FOREVER);
+        if (transcript_begin()) {
+            atomic_clear(&recording);
+            continue;
+        }
+        bool storage_failed = false;
         k_msgq_purge(&audio);
         atomic_clear(&capture_failed);
         atomic_clear(&capture_done);
@@ -353,6 +381,7 @@ static void transcribe(void *a, void *b, void *c)
         atomic_set(&oido_state, 7);
         k_thread_create(&capture_thread, capture_stack, K_THREAD_STACK_SIZEOF(capture_stack),
                         capture, NULL, NULL, NULL, 4, 0, K_NO_WAIT);
+        uint64_t processed_samples = 16000; /* First second is microphone warmup. */
         int fed = 0, hearing = 0;
         int16_t pcm[320];
         char text[2048], previous[2048] = "";
@@ -360,6 +389,7 @@ static void transcribe(void *a, void *b, void *c)
             if (k_msgq_get(&audio, pcm, K_MSEC(100))) {
                 continue;
             }
+            processed_samples += 320;
             int complete = tasr_seg_feed(&seg, pcm, 320);
             if (hearing && !seg.speech && !complete) {
                 tasr_nemo_stream_reset(stream);
@@ -382,7 +412,10 @@ static void transcribe(void *a, void *b, void *c)
             }
             if (complete) {
                 tasr_nemo_stream_finish(stream, text, sizeof(text));
-                printk("Transcript: %s\n", text);
+                if (!storage_failed && emit_transcript(text, processed_samples, complete)) {
+                    storage_failed = true;
+                    atomic_clear(&recording);
+                }
                 tasr_nemo_stream_reset(stream);
                 tasr_seg_next(&seg);
                 fed = hearing = 0;
@@ -396,10 +429,13 @@ static void transcribe(void *a, void *b, void *c)
                 tasr_nemo_stream_feed(stream, utterance + fed, seg.n - fed);
             }
             tasr_nemo_stream_finish(stream, text, sizeof(text));
-            printk("Transcript: %s\n", text);
+            if (!storage_failed && emit_transcript(text, processed_samples, seg.n)) { storage_failed = true; }
         }
         atomic_clear(&recording);
-        printk("OIDO_SESSION_END %s\n", atomic_get(&capture_failed) ? "capture_error" : "ok");
+        const char *result = atomic_get(&capture_failed) ? "capture_error" : "ok";
+        if (transcript_end(result)) { storage_failed = true; }
+        printk("OIDO_SESSION_END %s elapsed_ms=%llu\n", storage_failed ? "storage_error" : result,
+               (unsigned long long)transcript_elapsed_ms());
     }
 }
 

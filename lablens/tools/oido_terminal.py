@@ -114,13 +114,7 @@ def main():
         # Keep the handle open until the reader exits, even on repeated Ctrl+C.
         previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
         try:
-            if port.is_open and ready.is_set() and not done.is_set():
-                try:
-                    send("oido_stop")
-                    if not session_done.wait(30):
-                        print("Session did not finish within 30 seconds; marking file interrupted.")
-                except (serial.SerialException, OSError):
-                    pass
+            # Closing this viewer never stops an MCU-controlled session.
             done.set()
             if reader is not None:
                 reader.join()
