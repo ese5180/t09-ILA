@@ -2,7 +2,7 @@ mainmenu "LabLens application"
 
 config LABLENS_EDGE_PROCESSING
 	bool "Transcribe audio on the device with Oido"
-	default y
+	default n
 	help
 	  When enabled, sessions load the Oido model from the SD card and save
 	  transcript text (/SD:/SESSIONS/S*.TXT). When disabled, the model is not

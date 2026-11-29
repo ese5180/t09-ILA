@@ -218,3 +218,6 @@ $env:ZEPHYR_BASE = "$HOME/zephyrproject/zephyr"
 $env:PATH = "$HOME/zephyrproject/.venv/Scripts;$env:PATH"
 west build --sysbuild -b xiao_esp32s3/esp32s3/procpu/sense -d build/lablens-wifi lablens
 west flash -d build/lablens-wifi --domain lablens --no-rebuild --esp-device COM21 --reset-type watchdog-reset
+
+## Images Version Control
+v2.2.1: LABLENS_EDGE_PROCESSING=n, test that recording and transcription works and transcript is immediately sent via wifi to server.
