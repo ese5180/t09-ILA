@@ -36,12 +36,14 @@ static uint64_t capture_offset_ms;
 static const char *const states[] = {
     "not started", "checking PSRAM", "PSRAM mapping invalid", "loading SD model",
     "SD model load failed", "initializing model", "model initialization failed",
-    "listening", "capture stopped", "insufficient memory", "idle", "starting", "stopping"
+    "listening", "capture stopped", "insufficient memory", "idle", "starting", "stopping", "uploading",
+    "SD card unavailable"
 };
 static int cmd_oido_status(const struct shell *sh, size_t argc, char **argv)
 {
-    shell_print(sh, "Oido: %s; audio frames=%ld", states[atomic_get(&oido_state)],
-                (long)atomic_get(&audio_frames));
+    shell_print(sh, "Oido: %s; audio frames=%ld; mode=%s", states[atomic_get(&oido_state)],
+                (long)atomic_get(&audio_frames),
+                IS_ENABLED(CONFIG_LABLENS_EDGE_PROCESSING) ? "edge transcription" : "raw audio");
     shell_print(sh, "Allocated=%u; failed request=%u", (unsigned)allocated_bytes, (unsigned)failed_bytes);
     return 0;
 }
@@ -330,6 +332,64 @@ static int emit_transcript(const char *text, uint64_t samples, int segment_sampl
     return transcript_line(line);
 }
 
+/* CONFIG_LABLENS_EDGE_PROCESSING=n: no model; write captured PCM to a WAV on SD,
+ * then upload it like a transcript. Writes are batched to keep SD overhead low. */
+#define RAW_CHUNK_FRAMES 16
+static void raw_audio_loop(void)
+{
+    int err = fs_mount(&mount);
+    if (err) {
+        atomic_set(&oido_state, 14);
+        printk("Raw audio: insert a FAT32 microSD card and reset (mount=%d)\n", err);
+        return;
+    }
+    /* Four seconds of capture headroom absorbs slow SD writes. */
+    char *queue = model_alloc(FRAME_BYTES * 200, 0);
+    k_msgq_init(&audio, queue, FRAME_BYTES, 200);
+    uint8_t *chunk = model_alloc(FRAME_BYTES * RAW_CHUNK_FRAMES, 0);
+    printk("Raw audio mode: Oido disabled; sessions save 16 kHz WAV to SD\n");
+    for (;;) {
+        atomic_set(&oido_state, 10);
+        k_sem_take(&session_start, K_FOREVER);
+        if (audio_begin()) {
+            atomic_clear(&recording);
+            continue;
+        }
+        bool storage_failed = false;
+        k_msgq_purge(&audio);
+        atomic_clear(&capture_failed);
+        atomic_clear(&capture_done);
+        atomic_clear(&audio_frames);
+        printk("OIDO_SESSION_BEGIN raw_audio\n");
+        atomic_set(&oido_state, 7);
+        k_thread_create(&capture_thread, capture_stack, K_THREAD_STACK_SIZEOF(capture_stack),
+                        capture, NULL, NULL, NULL, 4, 0, K_NO_WAIT);
+        size_t used = 0;
+        while (!atomic_get(&capture_done) || k_msgq_num_used_get(&audio)) {
+            if (k_msgq_get(&audio, chunk + used, K_MSEC(100))) {
+                continue;
+            }
+            used += FRAME_BYTES;
+            if (used == FRAME_BYTES * RAW_CHUNK_FRAMES) {
+                if (!storage_failed && audio_write(chunk, used)) {
+                    storage_failed = true;
+                    atomic_clear(&recording);
+                }
+                used = 0;
+            }
+        }
+        k_thread_join(&capture_thread, K_FOREVER);
+        if (used && !storage_failed && audio_write(chunk, used)) { storage_failed = true; }
+        atomic_clear(&recording);
+        if (audio_end()) { storage_failed = true; }
+        const char *result = atomic_get(&capture_failed) ? "capture_error" : "ok";
+        printk("OIDO_SESSION_END %s elapsed_ms=%llu\n", storage_failed ? "storage_error" : result,
+               (unsigned long long)transcript_elapsed_ms());
+        atomic_set(&oido_state, 13);
+        transcript_upload_pending();
+    }
+}
+
 static void transcribe(void *a, void *b, void *c)
 {
     atomic_set(&oido_state, 1);
@@ -341,6 +401,10 @@ static void transcribe(void *a, void *b, void *c)
         (uintptr_t)_ext_ram_heap_end > (uintptr_t)mapped + mapped_size) {
         atomic_set(&oido_state, 2);
         printk("Oido: configured heap exceeds mapped PSRAM; transcription disabled\n");
+        return;
+    }
+    if (!IS_ENABLED(CONFIG_LABLENS_EDGE_PROCESSING)) {
+        raw_audio_loop();
         return;
     }
     atomic_set(&oido_state, 3);
@@ -358,9 +422,9 @@ static void transcribe(void *a, void *b, void *c)
         printk("Oido: model initialization failed\n");
         return;
     }
-    /* Eight seconds of capture headroom, five seconds per transcript segment. */
-    char *queue = model_alloc(FRAME_BYTES * 400, 0);
-    k_msgq_init(&audio, queue, FRAME_BYTES, 400);
+    /* Four seconds of capture headroom, five seconds per transcript segment. */
+    char *queue = model_alloc(FRAME_BYTES * 200, 0);
+    k_msgq_init(&audio, queue, FRAME_BYTES, 200);
     int16_t *utterance = model_alloc(16000 * 5 * sizeof(int16_t), 0);
     for (;;) {
         atomic_set(&oido_state, 10);
@@ -436,6 +500,8 @@ static void transcribe(void *a, void *b, void *c)
         if (transcript_end(result)) { storage_failed = true; }
         printk("OIDO_SESSION_END %s elapsed_ms=%llu\n", storage_failed ? "storage_error" : result,
                (unsigned long long)transcript_elapsed_ms());
+        atomic_set(&oido_state, 13);
+        transcript_upload_pending();
     }
 }
 

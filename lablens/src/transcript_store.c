@@ -6,7 +6,9 @@
 #include <zephyr/kernel.h>
 #include <zephyr/fs/fs.h>
 #include <zephyr/shell/shell.h>
+#include <zephyr/sys/byteorder.h>
 #include "transcript_store.h"
+#include "wifi_upload.h"
 
 #define DIRECTORY "/SD:/SESSIONS"
 static struct fs_file_t session;
@@ -21,6 +23,7 @@ uint64_t transcript_elapsed_ms(void)
     return k_uptime_get() - started_ms;
 }
 K_MUTEX_DEFINE(storage_lock);
+static int upload_pending(void);
 
 static int write_text(const char *text)
 {
@@ -31,36 +34,54 @@ static int write_text(const char *text)
     return write_error;
 }
 
-int transcript_begin(void)
+/* Opens the next unused S<number> session; text and audio share one numbering. */
+static int open_session(const char *extension)
 {
-    k_mutex_lock(&storage_lock, K_FOREVER);
     int err = active ? -EBUSY : fs_mkdir(DIRECTORY);
     if (err == -EEXIST) { err = 0; }
     struct fs_dirent entry;
     /* Find an unused 8.3 filename, including after a reboot. Never truncate an old session. */
     while (!err) {
         if (next_id > 9999999) { err = -ENOSPC; break; }
-        snprintf(filename, sizeof(filename), DIRECTORY "/S%07u.TXT", next_id++);
+        char other[40];
+        snprintf(filename, sizeof(filename), DIRECTORY "/S%07u.TXT", next_id);
+        snprintf(other, sizeof(other), DIRECTORY "/S%07u.WAV", next_id++);
         int found = fs_stat(filename, &entry);
+        if (found == -ENOENT) { found = fs_stat(other, &entry); }
         if (found == -ENOENT) { break; }
         if (found) { err = found; }
     }
     if (!err) {
+        strcpy(strrchr(filename, '.'), extension);
         fs_file_t_init(&session);
         err = fs_open(&session, filename, FS_O_CREATE | FS_O_WRITE);
-        if (!err) {
-            active = true;
-            started_ms = k_uptime_get();
-            write_error = 0;
-            char header[160];
-            snprintf(header, sizeof(header),
-                     "Firmware: %s\nStart uptime: %lld ms\n"
-                     "Session is incomplete unless an END marker is present.\n\n",
-                     CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION, (long long)k_uptime_get());
-            err = write_text(header);
-            if (!err) { err = fs_sync(&session); }
-            if (err) { fs_close(&session); active = false; }
-        }
+    }
+    if (!err) {
+        /* Clear a stale receipt if numbering was reused after manual deletion. */
+        char receipt[40];
+        snprintf(receipt, sizeof(receipt), "%s", filename);
+        strcpy(strrchr(receipt, '.'), ".OK");
+        fs_unlink(receipt);
+        active = true;
+        started_ms = k_uptime_get();
+        write_error = 0;
+    }
+    return err;
+}
+
+int transcript_begin(void)
+{
+    k_mutex_lock(&storage_lock, K_FOREVER);
+    int err = open_session(".TXT");
+    if (!err) {
+        char header[160];
+        snprintf(header, sizeof(header),
+                 "Firmware: %s\nStart uptime: %lld ms\n"
+                 "Session is incomplete unless an END marker is present.\n\n",
+                 CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION, (long long)k_uptime_get());
+        err = write_text(header);
+        if (!err) { err = fs_sync(&session); }
+        if (err) { fs_close(&session); active = false; }
     }
     k_mutex_unlock(&storage_lock);
     if (err) { printk("SD: cannot start saved session (%d); microphone stays off\n", err); }
@@ -100,6 +121,93 @@ int transcript_end(const char *result)
     k_mutex_unlock(&storage_lock);
     printk("SD %s: %s (%d)\n", err ? "save failed" : "saved", filename, err);
     return err;
+}
+
+/* Raw-audio sessions: a 16 kHz mono 16-bit WAV. The header sizes are zero until
+ * audio_end() patches them, so an interrupted recording is never uploaded. */
+static void wav_header(uint8_t h[44], uint32_t data_bytes)
+{
+    static const uint8_t base[44] = {
+        'R','I','F','F', 0,0,0,0, 'W','A','V','E', 'f','m','t',' ', 16,0,0,0, 1,0, 1,0,
+        0x80,0x3e,0,0, 0x00,0x7d,0,0, 2,0, 16,0, 'd','a','t','a', 0,0,0,0,
+    };
+    memcpy(h, base, 44);
+    if (data_bytes) { sys_put_le32(data_bytes + 36, h + 4); sys_put_le32(data_bytes, h + 40); }
+}
+static uint32_t audio_bytes, unsynced_bytes;
+
+int audio_begin(void)
+{
+    k_mutex_lock(&storage_lock, K_FOREVER);
+    int err = open_session(".WAV");
+    if (!err) {
+        uint8_t header[44];
+        wav_header(header, 0);
+        audio_bytes = unsynced_bytes = 0;
+        ssize_t n = fs_write(&session, header, sizeof(header));
+        err = n == sizeof(header) ? fs_sync(&session) : (n < 0 ? n : -ENOSPC);
+        if (err) { fs_close(&session); active = false; }
+    }
+    k_mutex_unlock(&storage_lock);
+    if (err) { printk("SD: cannot start audio session (%d); microphone stays off\n", err); }
+    else { printk("SD session: %s (raw audio)\n", filename); }
+    return err;
+}
+
+int audio_write(const void *data, size_t size)
+{
+    k_mutex_lock(&storage_lock, K_FOREVER);
+    int err = active ? write_error : -EBADF;
+    if (!err && audio_bytes + size > UINT32_MAX - 44) { err = -EFBIG; }
+    if (!err) {
+        ssize_t n = fs_write(&session, data, size);
+        if (n != size) { err = n < 0 ? n : -ENOSPC; }
+    }
+    if (!err) {
+        audio_bytes += size;
+        unsynced_bytes += size;
+        /* Flush about every five seconds so a crash loses little audio. */
+        if (unsynced_bytes >= 160000) { err = fs_sync(&session); unsynced_bytes = 0; }
+    }
+    if (err) { write_error = err; }
+    k_mutex_unlock(&storage_lock);
+    if (err) { printk("SD: audio write failed (%d)\n", err); }
+    return err;
+}
+
+int audio_end(void)
+{
+    k_mutex_lock(&storage_lock, K_FOREVER);
+    int err = active ? write_error : -EBADF;
+    if (active) {
+        if (!err && !audio_bytes) { err = -ENODATA; }
+        if (!err) {
+            uint8_t header[44];
+            wav_header(header, audio_bytes);
+            err = fs_seek(&session, 0, FS_SEEK_SET);
+            ssize_t n = err ? err : fs_write(&session, header, sizeof(header));
+            if (!err && n != sizeof(header)) { err = n < 0 ? n : -EIO; }
+        }
+        if (!err) { err = fs_sync(&session); }
+        int closed = fs_close(&session);
+        if (!err) { err = closed; }
+        active = false;
+    }
+    k_mutex_unlock(&storage_lock);
+    printk("SD %s: %s, %u audio bytes (%d)\n", err ? "save failed" : "saved", filename,
+           (unsigned)audio_bytes, err);
+    return err;
+}
+
+/* True for S<7 digits>.TXT or .WAV, the only files this firmware creates and deletes. */
+static bool session_name(const struct fs_dirent *entry)
+{
+    if (entry->type != FS_DIR_ENTRY_FILE || strlen(entry->name) != 12 || entry->name[0] != 'S' ||
+        (strcmp(entry->name + 8, ".TXT") && strcmp(entry->name + 8, ".WAV"))) { return false; }
+    for (int i = 1; i <= 7; i++) {
+        if (!isdigit((unsigned char)entry->name[i])) { return false; }
+    }
+    return true;
 }
 
 /* Read-only browsing is deferred until the session ends to avoid delaying capture. */
@@ -172,19 +280,18 @@ static int cmd_sd_clear_sessions(const struct shell *sh, size_t argc, char **arg
         if (err) { break; }
         bool found = false;
         while (!(err = fs_readdir(&dir, &entry)) && entry.name[0]) {
-            bool match = entry.type == FS_DIR_ENTRY_FILE && strlen(entry.name) == 12 &&
-                         entry.name[0] == 'S' && !strcmp(entry.name + 8, ".TXT");
-            for (int i = 1; match && i <= 7; i++) {
-                match = isdigit((unsigned char)entry.name[i]);
-            }
-            if (match) { found = true; break; }
+            if (session_name(&entry)) { found = true; break; }
         }
         fs_closedir(&dir);
         if (err || !found) { break; }
         char path[40];
         snprintf(path, sizeof(path), DIRECTORY "/%s", entry.name);
         err = fs_unlink(path);
-        if (!err) { removed++; }
+        if (!err) {
+            removed++;
+            strcpy(strrchr(path, '.'), ".OK");
+            fs_unlink(path);
+        }
     }
     if (!err) { next_id = 1; }
     k_mutex_unlock(&storage_lock);
@@ -193,3 +300,62 @@ static int cmd_sd_clear_sessions(const struct shell *sh, size_t argc, char **arg
 }
 SHELL_CMD_ARG_REGISTER(sd_clear_sessions, NULL, "Permanently delete sessions: sd_clear_sessions CONFIRM",
                        cmd_sd_clear_sessions, 2, 0);
+
+/* A small .OK receipt records acknowledged uploads across resets. SD text stays intact. */
+static int upload_pending(void)
+{
+    struct fs_dir_t dir;
+    struct fs_dirent entry, receipt_info;
+    fs_dir_t_init(&dir);
+    int err = fs_opendir(&dir, DIRECTORY);
+    if (err) { return err; }
+    while (!(err = fs_readdir(&dir, &entry)) && entry.name[0]) {
+        if (!session_name(&entry)) { continue; }
+        bool audio = !strcmp(entry.name + 8, ".WAV");
+        char path[40], receipt[40], tail[96];
+        snprintf(path, sizeof(path), DIRECTORY "/%s", entry.name);
+        snprintf(receipt, sizeof(receipt), "%s", path);
+        strcpy(strrchr(receipt, '.'), ".OK");
+        if (!fs_stat(receipt, &receipt_info)) { continue; }
+        struct fs_file_t file;
+        fs_file_t_init(&file);
+        err = fs_open(&file, path, FS_O_READ);
+        if (err) { break; }
+        /* Text needs its END marker; audio needs the header sizes written by audio_end(). */
+        err = audio ? 0 : fs_seek(&file, entry.size > 95 ? entry.size - 95 : 0, FS_SEEK_SET);
+        ssize_t n = err ? err : fs_read(&file, tail, audio ? 44 : sizeof(tail) - 1);
+        fs_close(&file);
+        if (n < 0) { err = n; break; }
+        if (audio) {
+            uint8_t *h = (uint8_t *)tail;
+            if (n != 44 || entry.size <= 44 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4) ||
+                sys_get_le32(h + 4) != entry.size - 8 || sys_get_le32(h + 40) != entry.size - 44) { continue; }
+        } else {
+            tail[n] = 0;
+            if (!strstr(tail, "\nEND: ok\n") && !strstr(tail, "\nEND: capture_error\n")) { continue; }
+        }
+        err = wifi_upload_file(path);
+        if (err) { printk("Wi-Fi upload pending: %s (%d); SD copy retained\n", path, err); break; }
+        fs_file_t_init(&file);
+        err = fs_open(&file, receipt, FS_O_CREATE | FS_O_WRITE);
+        if (!err) { err = fs_close(&file); }
+        if (err) { break; }
+        printk("Wi-Fi uploaded: %s\n", path);
+    }
+    fs_closedir(&dir);
+    return err;
+}
+int transcript_upload_pending(void)
+{
+    k_mutex_lock(&storage_lock, K_FOREVER);
+    int err = active ? -EBUSY : upload_pending();
+    k_mutex_unlock(&storage_lock);
+    return err;
+}
+static int cmd_sd_upload(const struct shell *sh, size_t argc, char **argv)
+{
+    int err = transcript_upload_pending();
+    shell_print(sh, "Upload retry result: %d", err);
+    return err;
+}
+SHELL_CMD_ARG_REGISTER(sd_upload_pending, NULL, "Retry completed sessions (text or audio) not yet acknowledged", cmd_sd_upload, 1, 0);

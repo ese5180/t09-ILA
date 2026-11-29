@@ -212,3 +212,12 @@ If there is an invalid signature, then the MCU boot will reject it because it ve
 ## Firmware build and management
 
 The maintained signed BLE/MCUboot and Memfault application is in [lablens](lablens/README.rst). That README contains direct west build/flash commands, configuration scopes and validation steps.
+
+Build commands:
+$env:ZEPHYR_BASE = "$HOME/zephyrproject/zephyr"                                              
+$env:PATH = "$HOME/zephyrproject/.venv/Scripts;$env:PATH"
+west build --sysbuild -b xiao_esp32s3/esp32s3/procpu/sense -d build/lablens-wifi lablens
+west flash -d build/lablens-wifi --domain lablens --no-rebuild --esp-device COM21 --reset-type watchdog-reset
+
+## Images Version Control
+v2.2.1: LABLENS_EDGE_PROCESSING=n, test that recording and transcription works and transcript is immediately sent via wifi to server.

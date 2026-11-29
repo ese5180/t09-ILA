@@ -1,0 +1,13 @@
+mainmenu "LabLens application"
+
+config LABLENS_EDGE_PROCESSING
+	bool "Transcribe audio on the device with Oido"
+	default n
+	help
+	  When enabled, sessions load the Oido model from the SD card and save
+	  transcript text (/SD:/SESSIONS/S*.TXT). When disabled, the model is not
+	  loaded; sessions save raw 16 kHz 16-bit mono WAV audio
+	  (/SD:/SESSIONS/S*.WAV) that is uploaded over Wi-Fi for processing on
+	  the computer.
+
+source "Kconfig.zephyr"
