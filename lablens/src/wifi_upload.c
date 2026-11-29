@@ -1,0 +1,275 @@
+/* Local-hotspot HTTP upload. Configuration is saved privately in device settings. */
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <zephyr/kernel.h>
+#include <zephyr/fs/fs.h>
+#include <zephyr/net/socket.h>
+#include <zephyr/net/net_compat.h>
+#include <zephyr/net/net_if.h>
+#include <zephyr/net/dhcpv4.h>
+#include <zephyr/net/net_mgmt.h>
+#include <zephyr/net/wifi_mgmt.h>
+#include <zephyr/settings/settings.h>
+#include <zephyr/shell/shell.h>
+#include <zephyr/drivers/hwinfo.h>
+#include "wifi_upload.h"
+
+static struct upload_config {
+    char ssid[33], password[64], host[16], token[65];
+} config;
+K_MUTEX_DEFINE(config_lock);
+static bool valid(const struct upload_config *c)
+{
+    struct net_in_addr ip;
+    size_t s = strnlen(c->ssid, sizeof(c->ssid));
+    size_t p = strnlen(c->password, sizeof(c->password));
+    size_t t = strnlen(c->token, sizeof(c->token));
+    if (!s || s > 32 || p < 8 || p > 63 || t < 16 || t > 64 ||
+        strnlen(c->host, sizeof(c->host)) >= sizeof(c->host)) { return false; }
+    for (size_t i = 0; i < t; i++) {
+        if (!((c->token[i] >= '0' && c->token[i] <= '9') ||
+              (c->token[i] >= 'a' && c->token[i] <= 'f'))) { return false; }
+    }
+    return zsock_inet_pton(AF_INET, c->host, &ip) == 1;
+}
+static int load_config(const char *name, size_t len, settings_read_cb read_cb, void *arg)
+{
+    if (strcmp(name, "config") || len != sizeof(config)) { return -ENOENT; }
+    struct upload_config c;
+    if (read_cb(arg, &c, sizeof(c)) != sizeof(c) || !valid(&c)) { return -EINVAL; }
+    k_mutex_lock(&config_lock, K_FOREVER); config = c; k_mutex_unlock(&config_lock);
+    return 0;
+}
+SETTINGS_STATIC_HANDLER_DEFINE(upload, "upload", NULL, load_config, NULL, NULL);
+
+static int cmd_wifi_setup(const struct shell *sh, size_t argc, char **argv)
+{
+    struct upload_config c = {0};
+    if (strlen(argv[1]) > 32 || strlen(argv[2]) > 63 || strlen(argv[3]) > 15 ||
+        strlen(argv[4]) > 64) { return -EINVAL; }
+    strcpy(c.ssid, argv[1]); strcpy(c.password, argv[2]);
+    strcpy(c.host, argv[3]); strcpy(c.token, argv[4]);
+    if (!valid(&c)) { shell_error(sh, "Need SSID, WPA2 password, PC IPv4 and hex token (16-64 chars)"); return -EINVAL; }
+    int err = settings_save_one("upload/config", &c, sizeof(c));
+    if (!err) {
+        k_mutex_lock(&config_lock, K_FOREVER); config = c; k_mutex_unlock(&config_lock);
+        size_t t = strlen(c.token);
+        shell_print(sh, "Upload settings saved: SSID \"%s\", receiver %s:8080, token %u chars ending %s.",
+                    c.ssid, c.host, (unsigned)t, c.token + t - 4);
+        shell_print(sh, "Check these against the receiver, then run wifi_test. Restart before changing hotspots.");
+    }
+    return err;
+}
+SHELL_CMD_ARG_REGISTER(wifi_setup, NULL, "wifi_setup \"SSID\" \"password\" PC_IP hex_token", cmd_wifi_setup, 5, 0);
+
+static int connect_hotspot(const struct upload_config *c)
+{
+    struct net_if *iface = net_if_get_wifi_sta();
+    if (!iface) { return -ENODEV; }
+    struct wifi_iface_status status = {0};
+    net_mgmt(NET_REQUEST_WIFI_IFACE_STATUS, iface, &status, sizeof(status));
+    if (status.state >= WIFI_STATE_ASSOCIATED && status.state <= WIFI_STATE_COMPLETED &&
+        net_if_ipv4_get_global_addr(iface, NET_ADDR_PREFERRED)) { return 0; }
+    struct wifi_connect_req_params params = {
+        .ssid = (const uint8_t *)c->ssid, .ssid_length = strlen(c->ssid),
+        .psk = (const uint8_t *)c->password, .psk_length = strlen(c->password),
+        .security = WIFI_SECURITY_TYPE_PSK, .mfp = WIFI_MFP_OPTIONAL,
+        .channel = WIFI_CHANNEL_ANY, .band = WIFI_FREQ_BAND_2_4_GHZ, .timeout = 20,
+    };
+    int err = net_mgmt(NET_REQUEST_WIFI_CONNECT, iface, &params, sizeof(params));
+    if (err && err != -EALREADY) { return err; }
+    net_dhcpv4_start(iface);
+    for (int i = 0; i < 100; i++) {
+        status.state = WIFI_STATE_UNKNOWN;
+        net_mgmt(NET_REQUEST_WIFI_IFACE_STATUS, iface, &status, sizeof(status));
+        if (status.state >= WIFI_STATE_ASSOCIATED && status.state <= WIFI_STATE_COMPLETED &&
+            net_if_ipv4_get_global_addr(iface, NET_ADDR_PREFERRED)) { return 0; }
+        k_sleep(K_MSEC(250));
+    }
+    net_mgmt(NET_REQUEST_WIFI_DISCONNECT, iface, NULL, 0);
+    return -ETIMEDOUT;
+}
+static int cmd_wifi_status(const struct shell *sh, size_t argc, char **argv)
+{
+    struct net_if *iface = net_if_get_wifi_sta();
+    if (!iface) { shell_error(sh, "Wi-Fi interface unavailable"); return -ENODEV; }
+    struct wifi_iface_status status = {0};
+    int err = net_mgmt(NET_REQUEST_WIFI_IFACE_STATUS, iface, &status, sizeof(status));
+    struct net_in_addr *ip = net_if_ipv4_get_global_addr(iface, NET_ADDR_PREFERRED);
+    char address[16] = "not assigned";
+    if (ip) { zsock_inet_ntop(AF_INET, ip, address, sizeof(address)); }
+    k_mutex_lock(&config_lock, K_FOREVER);
+    shell_print(sh, "Wi-Fi state=%d, IP=%s, receiver=%s:8080, configured=%s",
+                status.state, address, config.host, valid(&config) ? "yes" : "no");
+    k_mutex_unlock(&config_lock);
+    return err;
+}
+SHELL_CMD_ARG_REGISTER(wifi_status, NULL, "Show Wi-Fi IP and receiver without secrets", cmd_wifi_status, 1, 0);
+
+static int send_all(int sock, const char *buf, size_t len)
+{
+    while (len) {
+        int n = zsock_send(sock, buf, len, 0);
+        if (n <= 0) { return n ? -errno : -EIO; }
+        buf += n; len -= n;
+    }
+    return 0;
+}
+
+/* TCP connection to the receiver; nonblocking connect bounds an unreachable computer. */
+static int open_receiver(const struct upload_config *c, int *out)
+{
+    int sock = zsock_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (sock < 0) { return -errno; }
+    struct zsock_timeval timeout = {.tv_sec = 8};
+    zsock_setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    zsock_setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(8080)};
+    zsock_inet_pton(AF_INET, c->host, &addr.sin_addr);
+    int err = 0;
+    zsock_fcntl(sock, ZVFS_F_SETFL, ZVFS_O_NONBLOCK);
+    if (zsock_connect(sock, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        if (errno != EINPROGRESS) { err = -errno; }
+        else {
+            struct zsock_pollfd pollfd = {.fd = sock, .events = ZSOCK_POLLOUT};
+            if (zsock_poll(&pollfd, 1, 8000) <= 0) { err = -ETIMEDOUT; }
+            else {
+                int error = 0; socklen_t len = sizeof(error);
+                if (zsock_getsockopt(sock, SOL_SOCKET, SO_ERROR, &error, &len)) { err = -errno; }
+                else { err = -error; }
+            }
+        }
+    }
+    zsock_fcntl(sock, ZVFS_F_SETFL, 0);
+    if (err) { zsock_close(sock); return err; }
+    *out = sock;
+    return 0;
+}
+
+/* Reads the HTTP status line; returns the status code or a negative error. */
+static int read_status(int sock)
+{
+    char line[64];
+    size_t used = 0;
+    while (used < sizeof(line) - 1) {
+        int n = zsock_recv(sock, line + used, 1, 0);
+        if (n <= 0) { return n ? -errno : -EIO; }
+        if (line[used++] == '\n') { break; }
+    }
+    line[used] = 0;
+    int status = 0;
+    return sscanf(line, "HTTP/%*s %d", &status) == 1 ? status : -EPROTO;
+}
+
+static int device_id(char device[33])
+{
+    uint8_t id[16];
+    ssize_t idlen = hwinfo_get_device_id(id, sizeof(id));
+    if (idlen <= 0) { return -ENODEV; }
+    for (int i = 0; i < idlen; i++) { snprintf(device + i * 2, 3, "%02x", id[i]); }
+    return 0;
+}
+
+int wifi_upload_file(const char *path)
+{
+    struct upload_config c;
+    k_mutex_lock(&config_lock, K_FOREVER); c = config; k_mutex_unlock(&config_lock);
+    if (!valid(&c)) { printk("Wi-Fi: configure wifi_setup before uploading\n"); return -ENOENT; }
+    int err = connect_hotspot(&c);
+    if (err) { return err; }
+    struct fs_dirent info;
+    err = fs_stat(path, &info);
+    if (err) { return err; }
+    const char *name = strrchr(path, '/') + 1;
+    const char *dot = strrchr(name, '.');
+    bool audio = dot && !strcmp(dot, ".WAV");
+    char device[33];
+    err = device_id(device);
+    if (err) { return err; }
+    struct fs_file_t file;
+    fs_file_t_init(&file);
+    err = fs_open(&file, path, FS_O_READ);
+    if (err) { return err; }
+    int sock;
+    err = open_receiver(&c, &sock);
+    if (err) { fs_close(&file); return err; }
+    char buffer[1024];
+    int n = snprintf(buffer, sizeof(buffer),
+        "PUT /upload/%s/%s HTTP/1.1\r\nHost: %s:8080\r\n"
+        "Authorization: Bearer %s\r\nContent-Type: %s\r\n"
+        "Content-Length: %u\r\nConnection: close\r\n\r\n",
+        device, name, c.host, c.token, audio ? "audio/wav" : "text/plain", (unsigned)info.size);
+    err = n >= sizeof(buffer) ? -EOVERFLOW : send_all(sock, buffer, n);
+    ssize_t r = 0;
+    while (!err && (r = fs_read(&file, buffer, sizeof(buffer))) > 0) { err = send_all(sock, buffer, r); }
+    if (!err && r < 0) { err = r; }
+    if (!err) {
+        /* Large audio files are hashed and synced on the PC before it replies. */
+        struct zsock_timeval timeout = {.tv_sec = audio ? 60 : 8};
+        zsock_setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        int status = read_status(sock);
+        if (status < 0) { err = status; }
+        else if (status != 200 && status != 201) {
+            printk("Wi-Fi: receiver rejected %s with HTTP %d\n", name, status);
+            err = -EPROTO;
+        }
+    }
+    zsock_close(sock); fs_close(&file);
+    return err;
+}
+
+/* Step-by-step connection check without recording or uploading anything. */
+static int http_get(const struct upload_config *c, const char *target, bool auth)
+{
+    int sock;
+    int err = open_receiver(c, &sock);
+    if (err) { return err; }
+    char request[192];
+    int n = snprintf(request, sizeof(request),
+        "GET %s HTTP/1.1\r\nHost: %s:8080\r\n%s%s%sConnection: close\r\n\r\n",
+        target, c->host, auth ? "Authorization: Bearer " : "", auth ? c->token : "", auth ? "\r\n" : "");
+    err = n >= sizeof(request) ? -EOVERFLOW : send_all(sock, request, n);
+    if (!err) { err = read_status(sock); }
+    zsock_close(sock);
+    return err;
+}
+
+static int cmd_wifi_test(const struct shell *sh, size_t argc, char **argv)
+{
+    struct upload_config c;
+    k_mutex_lock(&config_lock, K_FOREVER); c = config; k_mutex_unlock(&config_lock);
+    if (!valid(&c)) { shell_error(sh, "1/4 FAIL: no saved settings; run wifi_setup"); return -ENOENT; }
+    shell_print(sh, "1/4 OK: settings for \"%s\", receiver %s:8080", c.ssid, c.host);
+    shell_print(sh, "2/4 Joining hotspot (up to 25 s)...");
+    int err = connect_hotspot(&c);
+    if (err) {
+        shell_error(sh, "2/4 FAIL (%d): no association or IP. Check the exact SSID (iPhone names use a curly '), "
+                    "password, Maximize Compatibility, and keep the Personal Hotspot screen open.", err);
+        return err;
+    }
+    char address[16] = "?";
+    struct net_in_addr *ip = net_if_ipv4_get_global_addr(net_if_get_wifi_sta(), NET_ADDR_PREFERRED);
+    if (ip) { zsock_inet_ntop(AF_INET, ip, address, sizeof(address)); }
+    shell_print(sh, "2/4 OK: joined, board IP %s", address);
+    int status = http_get(&c, "/health", false);
+    if (status != 200) {
+        shell_error(sh, "3/4 FAIL (%d): receiver unreachable. Is transcript_receiver.py running, is %s the "
+                    "PC's current ipconfig address, and does Windows Firewall allow Python?", status, c.host);
+        return status < 0 ? status : -EPROTO;
+    }
+    shell_print(sh, "3/4 OK: receiver answered /health");
+    status = http_get(&c, "/auth", true);
+    if (status == 401) {
+        shell_error(sh, "4/4 FAIL: token rejected; rerun wifi_setup with the token the receiver prints");
+        return -EACCES;
+    }
+    if (status != 200) {
+        shell_error(sh, "4/4 FAIL (%d): unexpected reply; update tools/transcript_receiver.py", status);
+        return status < 0 ? status : -EPROTO;
+    }
+    shell_print(sh, "4/4 OK: token accepted. Wi-Fi upload path works.");
+    return 0;
+}
+SHELL_CMD_ARG_REGISTER(wifi_test, NULL, "Check hotspot, receiver and token step by step", cmd_wifi_test, 1, 0);

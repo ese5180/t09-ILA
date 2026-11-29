@@ -54,3 +54,6 @@
         };
     };
 };
+
+// turns on built-in wifi radio
+&wifi { status = "okay"; };

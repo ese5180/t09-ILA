@@ -253,3 +253,79 @@ This only removes S0000001.TXT-style files directly in /SD:/SESSIONS. It does
 not remove subdirectories, unrelated filenames, or oido_v2b.tnm. Active sessions
 block clearing. After a successful clear, numbering restarts at 1. The command
 reports the count deleted and any error; deletion is irreversible.
+
+iPhone hotspot uploads to Windows (v2.2.0)
+------------------------------------------
+On iPhone: Settings -> Personal Hotspot -> Allow Others to Join. Enable Maximize
+Compatibility where available (2.4 GHz / WPA2). Connect the Windows computer to
+that hotspot. Keep the phone nearby and the receiver computer awake.
+
+Run the receiver from the repository root and leave its terminal open::
+
+    C:/Users/Lori/zephyrproject/.venv/Scripts/python.exe lablens/tools/transcript_receiver.py
+
+It stores a generated token privately in .keys/wifi-upload-token.txt and prints
+a wifi_setup command template. Find the computer's Wi-Fi adapter IPv4 with
+ipconfig. Use that address, not localhost and not the iPhone gateway address.
+If Windows Firewall prompts, permit Python on the hotspot's network profile.
+From another device on the hotspot, test http://172.20.10.2:8080/health. If that
+fails, resolve firewall/client isolation before testing uploads. This is local
+HTTP with a token, intended for your trusted hotspot, not an Internet service.
+
+Install lablens/images/2.2.0+0.signed.bin and confirm it. In Serial Monitor::
+
+    FIND CMD IN .env
+
+These settings persist on the MCU; they are not compiled into source. The shell
+command contains your hotspot password; don't share its screenshot or logs.
+After changing hotspots, restart the board. Changing only the receiver IP/token
+does not require rebuilding. Keep receiver port 8080 (firmware uses that port).
+
+After stop, the MCU finishes transcript text and closes the SD session, then
+connects to Wi-Fi and uploads completed pending files. Acknowledged uploads
+leave .OK receipt files next to the SD text. The SD copy is kept. Upload failures
+stay pending across reboot and retry at the next session end or explicitly::
+
+    sd_upload_pending
+
+Expect Wi-Fi uploaded on the MCU and Saved on the receiver. PC files are under
+lablens/output/transcripts/wifi/<device-id>/ with a content-hash suffix, so retries
+do not duplicate the same text and reused SD filenames do not overwrite older
+sessions. A deleted PC file is not automatically re-uploaded if its SD receipt
+still exists. Clearing SD sessions also removes their receipt files.
+
+While the MCU finishes upload attempts it cannot
+start another session; oido_status reports uploading. Wi-Fi uploads use bounded
+buffers and the audio queue is reduced from eight to four seconds to free PSRAM.
+Concurrent Wi-Fi/capture throughput and available heap require physical validation.
+The receiver accepts completed UTF-8 sessions up to 1 MiB; larger files stay on SD.
+
+Build and flash the Wi-Fi variant::
+
+    west build --sysbuild -b xiao_esp32s3/esp32s3/procpu/sense -d build/lablens-wifi lablens
+    west flash -d build/lablens-wifi --domain lablens --no-rebuild --esp-device COM21
+
+Use the default RTS reset. ``--reset-type watchdog-reset`` reboots the chip while
+esptool still holds the USB serial port, so it reports an error even though the
+image was written and verified. If the board stays in download mode, press RESET.
+
+Check the connection without recording (v2.2.0)
+------------------------------------------------
+Run ``wifi_test`` after ``wifi_setup``. It reports four steps: saved settings,
+hotspot join and board IP, receiver ``/health``, and token check (``/auth``).
+The first failing step names the likely fix. ``wifi_setup`` echoes the SSID,
+receiver IP and the token's length and last four characters for comparison.
+The shell thread runs at priority 9 so Oido's model load and inference do not
+starve serial input; pasted commands previously lost characters.
+
+Raw audio instead of edge transcription
+---------------------------------------
+``CONFIG_LABLENS_EDGE_PROCESSING`` in prj.conf selects the session mode
+(default ``y``). With ``y``, Oido transcribes on the device and sessions are
+``S*.TXT``. With ``n``, the model is not loaded; ``oido_start``/``oido_stop`` and
+the button record 16 kHz 16-bit mono audio to ``/SD:/SESSIONS/S*.WAV`` (about
+1.9 MB per minute). The WAV header sizes are written at stop, so only cleanly
+closed recordings upload. Both kinds share numbering, receipts, ``sd_upload_pending``
+and ``sd_clear_sessions``. The receiver streams WAVs up to 512 MiB to
+``output/transcripts/wifi/<device-id>/S*-<hash>.wav``. Rebuild after changing the
+flag. Upload time grows with recording length; physical throughput is untested.

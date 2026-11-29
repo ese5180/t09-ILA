@@ -3,3 +3,4 @@
 /build/
 /lablens/images
 /lablens/output
+.env
