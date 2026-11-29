@@ -1,7 +1,11 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 int transcript_begin(void);
+int transcript_from_audio(const char *wav_path);
+void session_stop_clock(void);
+void session_set_processing(bool busy);
 int transcript_line(const char *text);
 int transcript_end(const char *result);
 uint64_t transcript_elapsed_ms(void);

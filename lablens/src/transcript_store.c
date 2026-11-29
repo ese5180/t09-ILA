@@ -13,14 +13,21 @@
 #define DIRECTORY "/SD:/SESSIONS"
 static struct fs_file_t session;
 static char filename[40];
-static bool active;
+static bool active, processing;
 static int write_error;
 static unsigned next_id = 1;
 static int64_t started_ms;
+static uint64_t stopped_elapsed;
+static bool clock_stopped;
 
 uint64_t transcript_elapsed_ms(void)
 {
-    return k_uptime_get() - started_ms;
+    return clock_stopped ? stopped_elapsed : k_uptime_get() - started_ms;
+}
+void session_stop_clock(void)
+{
+    stopped_elapsed = k_uptime_get() - started_ms;
+    clock_stopped = true;
 }
 K_MUTEX_DEFINE(storage_lock);
 static int upload_pending(void);
@@ -28,6 +35,10 @@ static int upload_pending(void);
 /* Other session writers (camera video) share the SD card through this lock. */
 void storage_take(void) { k_mutex_lock(&storage_lock, K_FOREVER); }
 void storage_give(void) { k_mutex_unlock(&storage_lock); }
+void session_set_processing(bool busy)
+{
+    storage_take(); processing = busy; storage_give();
+}
 
 int session_media_path(char *out, size_t size, const char *extension)
 {
@@ -62,7 +73,7 @@ static int write_text(const char *text)
 /* Opens the next unused S<number> session; text and audio share one numbering. */
 static int open_session(const char *extension)
 {
-    int err = active ? -EBUSY : fs_mkdir(DIRECTORY);
+    int err = active || processing ? -EBUSY : fs_mkdir(DIRECTORY);
     if (err == -EEXIST) { err = 0; }
     struct fs_dirent entry;
     /* Find an unused 8.3 filename, including after a reboot. Never truncate an old session. */
@@ -93,6 +104,7 @@ static int open_session(const char *extension)
         fs_unlink(receipt);
         active = true;
         started_ms = k_uptime_get();
+        clock_stopped = false;
         write_error = 0;
     }
     return err;
@@ -115,6 +127,42 @@ int transcript_begin(void)
     k_mutex_unlock(&storage_lock);
     if (err) { printk("SD: cannot start saved session (%d); microphone stays off\n", err); }
     else { printk("SD session: %s\n", filename); }
+    return err;
+}
+
+/* Reuse the WAV's session number and recording clock, not the processing time. */
+int transcript_from_audio(const char *wav_path)
+{
+    k_mutex_lock(&storage_lock, K_FOREVER);
+    int err = active ? -EBUSY : 0;
+    if (!err && (strlen(wav_path) >= sizeof(filename) ||
+                 strncmp(wav_path, DIRECTORY "/S", strlen(DIRECTORY) + 2) ||
+                 !strrchr(wav_path, '.') || strcmp(strrchr(wav_path, '.'), ".WAV"))) {
+        err = -EINVAL;
+    }
+    if (!err) {
+        strcpy(filename, wav_path);
+        strcpy(strrchr(filename, '.'), ".TXT");
+        struct fs_dirent entry;
+        int found = fs_stat(filename, &entry);
+        err = found == -ENOENT ? 0 : found ? found : -EEXIST;
+    }
+    if (!err) {
+        fs_file_t_init(&session);
+        err = fs_open(&session, filename, FS_O_CREATE | FS_O_WRITE);
+    }
+    if (!err) {
+        active = true;
+        write_error = 0;
+        char header[192];
+        snprintf(header, sizeof(header), "Firmware: %s\nSource: %s\n"
+                 "Transcribed after capture; timestamps refer to recording.\n\n",
+                 CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION, wav_path);
+        err = write_text(header);
+        if (!err) { err = fs_sync(&session); }
+        if (err) { fs_close(&session); active = false; }
+    }
+    k_mutex_unlock(&storage_lock);
     return err;
 }
 
@@ -246,7 +294,7 @@ static int cmd_sd_ls(const struct shell *sh, size_t argc, char **argv)
     const char *path = argc == 2 ? argv[1] : "/SD:";
     if (strcmp(path, "/SD:") && strncmp(path, "/SD:/", 5)) { return -EINVAL; }
     k_mutex_lock(&storage_lock, K_FOREVER);
-    int err = active ? -EBUSY : 0;
+    int err = active || processing ? -EBUSY : 0;
     struct fs_dir_t dir;
     struct fs_dirent entry;
     fs_dir_t_init(&dir);
@@ -270,7 +318,7 @@ static int cmd_sd_cat(const struct shell *sh, size_t argc, char **argv)
         return -EINVAL;
     }
     k_mutex_lock(&storage_lock, K_FOREVER);
-    int err = active ? -EBUSY : 0;
+    int err = active || processing ? -EBUSY : 0;
     struct fs_file_t file;
     fs_file_t_init(&file);
     if (!err) { err = fs_open(&file, argv[1], FS_O_READ); }
@@ -299,7 +347,7 @@ static int cmd_sd_clear_sessions(const struct shell *sh, size_t argc, char **arg
         return -EINVAL;
     }
     k_mutex_lock(&storage_lock, K_FOREVER);
-    int err = active ? -EBUSY : 0;
+    int err = active || processing ? -EBUSY : 0;
     unsigned removed = 0;
     while (!err) {
         struct fs_dir_t dir;
@@ -343,6 +391,8 @@ static int upload_pending(void)
     while (!(err = fs_readdir(&dir, &entry)) && entry.name[0]) {
         if (!session_name(&entry)) { continue; }
         bool audio = !strcmp(entry.name + 8, ".WAV");
+        /* Deferred edge mode keeps WAV on SD; upload only text and video. */
+        if (audio && IS_ENABLED(CONFIG_LABLENS_EDGE_PROCESSING)) { continue; }
         bool video = !strcmp(entry.name + 8, ".AVI");
         char path[40], receipt[40], tail[96];
         snprintf(path, sizeof(path), DIRECTORY "/%s", entry.name);
@@ -383,7 +433,7 @@ static int upload_pending(void)
 int transcript_upload_pending(void)
 {
     k_mutex_lock(&storage_lock, K_FOREVER);
-    int err = active ? -EBUSY : upload_pending();
+    int err = active || processing ? -EBUSY : upload_pending();
     k_mutex_unlock(&storage_lock);
     return err;
 }

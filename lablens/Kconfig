@@ -1,19 +1,22 @@
 mainmenu "LabLens application"
 
 config LABLENS_EDGE_PROCESSING
-	bool "Transcribe audio on the device with Oido"
+	bool "Transcribe saved audio on the device after recording"
 	default n
 	help
-	  When enabled, sessions load the Oido model from the SD card and save
-	  transcript text (/SD:/SESSIONS/S*.TXT). When disabled, the model is not
+	  Record WAV and video first, release capture buffers, then load Oido
+	  and save transcript text (/SD:/SESSIONS/S*.TXT). Upload text and video,
+	  keeping WAV on SD. Free Oido before the next recording.
+	  When disabled, the model is not
 	  loaded; sessions save raw 16 kHz 16-bit mono WAV audio
 	  (/SD:/SESSIONS/S*.WAV) that is uploaded over Wi-Fi for processing on
 	  the computer.
 
 config LABLENS_CAMERA
-	bool "Record OV2640 MJPEG video during sessions"
+	bool "Record OV3660 MJPEG video during sessions"
 	default y
 	select VIDEO
+	select I2C
 	help
 	  Each session also records 320x240 JPEG frames from the XIAO Sense
 	  camera into /SD:/SESSIONS/S*.AVI (MJPEG). The video starts and stops
@@ -28,9 +31,9 @@ config LABLENS_CAMERA_FPS
 	range 1 25
 
 config LABLENS_CAMERA_JPEG_QS
-	int "OV2640 JPEG quantization scale (higher = smaller, lower quality)"
+	int "OV3660 JPEG quantization scale (higher = smaller, lower quality)"
 	depends on LABLENS_CAMERA
 	default 16
-	range 5 100
+	range 5 63
 
 source "Kconfig.zephyr"

@@ -108,12 +108,24 @@ static int cmd_wifi_status(const struct shell *sh, size_t argc, char **argv)
 }
 SHELL_CMD_ARG_REGISTER(wifi_status, NULL, "Show Wi-Fi IP and receiver without secrets", cmd_wifi_status, 1, 0);
 
+/* Large uploads outrun the small TX buffer pool (NET_BUF_TX_COUNT). Zephyr then
+ * fails the send with ENOBUFS/ENOMEM/EAGAIN instead of blocking, so wait for the
+ * pool to drain and retry; give up only after 15 s without any progress. */
 static int send_all(int sock, const char *buf, size_t len)
 {
+    int64_t stalled_since = 0;
     while (len) {
         int n = zsock_send(sock, buf, len, 0);
-        if (n <= 0) { return n ? -errno : -EIO; }
-        buf += n; len -= n;
+        if (n > 0) {
+            buf += n; len -= n;
+            stalled_since = 0;
+            continue;
+        }
+        int err = n ? errno : EIO;
+        if (err != ENOBUFS && err != ENOMEM && err != EAGAIN) { return -err; }
+        if (!stalled_since) { stalled_since = k_uptime_get(); }
+        if (k_uptime_get() - stalled_since > 15000) { return -err; }
+        k_sleep(K_MSEC(20));
     }
     return 0;
 }

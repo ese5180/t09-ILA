@@ -57,3 +57,18 @@
 
 // turns on built-in wifi radio
 &wifi { status = "okay"; };
+
+/* Replace the board's legacy OV2640 with the installed OV3660 at SCCB 0x3c. */
+&ov2640 { status = "disabled"; };
+&i2c1 {
+    ov3660: camera@3c {
+        compatible = "ovti,ov3660";
+        reg = <0x3c>;
+        status = "okay";
+        port {
+            ov3660_ep_out: endpoint { remote-endpoint-label = "dvp_ep_in"; };
+        };
+    };
+};
+&lcd_cam_dvp { source = <&ov3660>; cam-clk = <16000000>; };
+&dvp_ep_in { remote-endpoint-label = "ov3660_ep_out"; };

@@ -12,6 +12,10 @@ target_sources(app PRIVATE src/transcribe.c src/transcript_store.c src/wifi_uplo
   ${ZEPHYR_HAL_ESPRESSIF_MODULE_DIR}/components/esp_hal_i2s/i2s_hal.c
   ${ZEPHYR_HAL_ESPRESSIF_MODULE_DIR}/components/hal/hal_utils.c)
 target_include_directories(app PRIVATE vendor/oido/include vendor/oido)
+if(CONFIG_LABLENS_CAMERA)
+  target_sources(app PRIVATE drivers/video_ov3660.c vendor/ov3660/ov3660.c vendor/ov3660/sensor.c)
+  target_include_directories(app PRIVATE vendor/ov3660 ${ZEPHYR_BASE}/drivers/video)
+endif()
 target_compile_definitions(app PRIVATE M_PI=3.14159265358979323846)
 
 # Export the signed FOTA image after Zephyr finishes linking and signing.

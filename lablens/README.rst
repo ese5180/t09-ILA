@@ -254,6 +254,63 @@ not remove subdirectories, unrelated filenames, or oido_v2b.tnm. Active sessions
 block clearing. After a successful clear, numbering restarts at 1. The command
 reports the count deleted and any error; deletion is irreversible.
 
+DMA capacity fix (v2.3.1)
+------------------------
+The camera's 4095-byte blocks are split again by GDMA at 4092 bytes. Each
+115200-byte frame needs 57 descriptors, so the configured limit is now 64.
+Oido's internal fast heap is 48 KiB to leave room for the larger descriptor
+arrays; remaining model allocations use PSRAM after recording stops.
+The current signed image is images/2.3.1+0.signed.bin.
+
+Record first, transcribe afterward (v2.3.0)
+-----------------------------------------
+With CONFIG_LABLENS_EDGE_PROCESSING=y, the button starts WAV audio and AVI video
+recording to SD. Oido is not loaded during capture. STOP turns off the microphone
+and recording LED, closes both files, and releases the camera/audio buffers.
+The device then loads Oido, reads the WAV in small blocks, and writes a sibling
+TXT with the same session number. Timestamps refer to the captured audio; the
+session duration excludes transcription and upload time. The first second of
+microphone warmup is kept in WAV but skipped for recognition.
+
+All Oido allocations are released after transcription, including on allocation
+failure. Wi-Fi uploads the TXT and AVI; WAV stays on SD as a recovery copy.
+Incomplete transcripts are not uploaded. Upload failures retry at the next
+session end or with sd_upload_pending. A reset during processing preserves the
+raw media, but unfinished transcription is not automatically resumed at boot.
+
+While processing, button START is rejected; oido_status shows loading,
+transcribing saved audio, or uploading. Wait for "processing finished" before
+starting again. No oido_terminal.py is required; keep transcript_receiver.py
+running on the Windows computer to receive the files.
+
+Build with the commands below. The current signed image is
+images/2.3.0+0.signed.bin. Validate two consecutive sessions: each should save
+WAV/AVI, transcribe, report allocated=0, and upload TXT/AVI. Confirm playback,
+timestamp accuracy and microphone continuity on the physical board.
+
+OV3660 camera support (v2.2.2)
+----------------------------
+The fitted sensor is OV3660, not the board definition's legacy OV2640.
+app.overlay disables OV2640 and selects OV3660 at I2C address 0x3c with
+16 MHz XCLK. The local Zephyr adapter uses Espressif's sensor register driver
+(source revision and licenses are in vendor/ov3660/README.rst).
+
+Build and flash from the repository root, with Serial Monitor stopped::
+
+    west build --sysbuild -b xiao_esp32s3/esp32s3/procpu/sense -d build/lablens-camera lablens
+    west flash -d build/lablens-camera --domain lablens --no-rebuild --esp-device COM21 --reset-type watchdog-reset
+
+The signed update is exported as images/2.2.2+0.signed.bin. On reset, expect
+``OV3660: detected ID 0x3660; initialization result=0``. Start a session with
+the button: expect ``Camera ready`` and ``Camera: recording``. Stop it: expect
+``Camera saved`` with a nonzero frame count. ``sd_ls /SD:/SESSIONS`` should
+show the session's .AVI alongside its transcript/audio. Check that the saved
+video plays and that a second recording also succeeds. Build verification
+does not replace this physical camera and simultaneous-audio test.
+
+I2C failures report the register-read errors; mismatched sensors report their
+chip ID. PSRAM buffer failures are reported separately at session start.
+
 iPhone hotspot uploads to Windows (v2.2.0)
 ------------------------------------------
 On iPhone: Settings -> Personal Hotspot -> Allow Others to Join. Enable Maximize

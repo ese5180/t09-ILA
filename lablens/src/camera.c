@@ -1,4 +1,4 @@
-/* Session video: OV2640 JPEG frames written as an MJPEG AVI on the SD card. */
+/* Session video: OV3660 JPEG frames written as an MJPEG AVI on the SD card. */
 #include <errno.h>
 #include <string.h>
 #include <zephyr/kernel.h>
@@ -20,7 +20,7 @@
 #define FRAME_MS (1000 / CONFIG_LABLENS_CAMERA_FPS)
 
 static const struct device *const cam = DEVICE_DT_GET(DT_CHOSEN(zephyr_camera));
-static const struct device *const sensor = DEVICE_DT_GET(DT_NODELABEL(ov2640));
+static const struct device *const sensor = DEVICE_DT_GET(DT_NODELABEL(ov3660));
 static struct video_buffer *bufs[NUM_BUFS];
 static bool tried, ready, running;
 K_THREAD_STACK_DEFINE(camera_stack, 3072);
@@ -37,7 +37,11 @@ static uint32_t frames, dropped, movi_bytes, max_frame, first_ts, last_ts;
  * occupies the start of a buffer and its end is the JPEG EOI marker. */
 static int setup(void)
 {
-    if (!device_is_ready(cam) || !device_is_ready(sensor)) { return -ENODEV; }
+    if (!device_is_ready(cam) || !device_is_ready(sensor)) {
+        printk("Camera: DVP ready=%d, OV3660 ready=%d; check startup errors\n",
+               device_is_ready(cam), device_is_ready(sensor));
+        return -ENODEV;
+    }
     struct video_format fmt = {.type = VIDEO_BUF_TYPE_OUTPUT,
         .pixelformat = VIDEO_PIX_FMT_RGB565, .width = 240, .height = 240};
     int err = video_set_format(cam, &fmt);
@@ -176,7 +180,8 @@ int camera_start(const atomic_t *recording)
     uint8_t header[AVI_HEADER];
     avi_header(header, false);
     storage_take();
-    fs_unlink(receipt);
+    struct fs_dirent receipt_info;
+    if (!fs_stat(receipt, &receipt_info)) { fs_unlink(receipt); }
     fs_file_t_init(&video);
     err = fs_open(&video, path, FS_O_CREATE | FS_O_WRITE | FS_O_TRUNC);
     if (!err) {
@@ -203,6 +208,15 @@ int camera_start(const atomic_t *recording)
                     camera_main, NULL, NULL, NULL, 8, 0, K_NO_WAIT);
     printk("Camera: recording %s\n", path);
     return 0;
+}
+
+void camera_release(void)
+{
+    if (running) { return; }
+    for (int i = 0; i < NUM_BUFS; i++) {
+        if (bufs[i]) { video_buffer_release(bufs[i]); bufs[i] = NULL; }
+    }
+    tried = ready = false;
 }
 
 int camera_finish(void)
@@ -235,4 +249,5 @@ int camera_finish(void)
 #else
 int camera_start(const atomic_t *recording) { return -ENOTSUP; }
 int camera_finish(void) { return 0; }
+void camera_release(void) { }
 #endif
