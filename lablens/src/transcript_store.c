@@ -25,6 +25,31 @@ uint64_t transcript_elapsed_ms(void)
 K_MUTEX_DEFINE(storage_lock);
 static int upload_pending(void);
 
+/* Other session writers (camera video) share the SD card through this lock. */
+void storage_take(void) { k_mutex_lock(&storage_lock, K_FOREVER); }
+void storage_give(void) { k_mutex_unlock(&storage_lock); }
+
+int session_media_path(char *out, size_t size, const char *extension)
+{
+    k_mutex_lock(&storage_lock, K_FOREVER);
+    int err = active ? 0 : -EBADF;
+    if (!err && strlen(filename) >= size) { err = -ENAMETOOLONG; }
+    if (!err) {
+        strcpy(out, filename);
+        strcpy(strrchr(out, '.'), extension);
+    }
+    k_mutex_unlock(&storage_lock);
+    return err;
+}
+
+/* Upload receipt: text and audio use .OK; session video uses .VOK. */
+static void receipt_path(char *receipt, size_t size, const char *path)
+{
+    snprintf(receipt, size, "%s", path);
+    bool video = !strcmp(strrchr(receipt, '.'), ".AVI");
+    strcpy(strrchr(receipt, '.'), video ? ".VOK" : ".OK");
+}
+
 static int write_text(const char *text)
 {
     if (write_error) { return write_error; }
@@ -43,11 +68,15 @@ static int open_session(const char *extension)
     /* Find an unused 8.3 filename, including after a reboot. Never truncate an old session. */
     while (!err) {
         if (next_id > 9999999) { err = -ENOSPC; break; }
-        char other[40];
-        snprintf(filename, sizeof(filename), DIRECTORY "/S%07u.TXT", next_id);
-        snprintf(other, sizeof(other), DIRECTORY "/S%07u.WAV", next_id++);
+        static const char *const extensions[] = {".WAV", ".AVI"};
+        snprintf(filename, sizeof(filename), DIRECTORY "/S%07u.TXT", next_id++);
         int found = fs_stat(filename, &entry);
-        if (found == -ENOENT) { found = fs_stat(other, &entry); }
+        for (int i = 0; found == -ENOENT && i < ARRAY_SIZE(extensions); i++) {
+            char other[40];
+            snprintf(other, sizeof(other), "%s", filename);
+            strcpy(strrchr(other, '.'), extensions[i]);
+            found = fs_stat(other, &entry);
+        }
         if (found == -ENOENT) { break; }
         if (found) { err = found; }
     }
@@ -199,11 +228,12 @@ int audio_end(void)
     return err;
 }
 
-/* True for S<7 digits>.TXT or .WAV, the only files this firmware creates and deletes. */
+/* True for S<7 digits>.TXT, .WAV or .AVI, the only files this firmware creates and deletes. */
 static bool session_name(const struct fs_dirent *entry)
 {
     if (entry->type != FS_DIR_ENTRY_FILE || strlen(entry->name) != 12 || entry->name[0] != 'S' ||
-        (strcmp(entry->name + 8, ".TXT") && strcmp(entry->name + 8, ".WAV"))) { return false; }
+        (strcmp(entry->name + 8, ".TXT") && strcmp(entry->name + 8, ".WAV") &&
+         strcmp(entry->name + 8, ".AVI"))) { return false; }
     for (int i = 1; i <= 7; i++) {
         if (!isdigit((unsigned char)entry->name[i])) { return false; }
     }
@@ -288,9 +318,10 @@ static int cmd_sd_clear_sessions(const struct shell *sh, size_t argc, char **arg
         snprintf(path, sizeof(path), DIRECTORY "/%s", entry.name);
         err = fs_unlink(path);
         if (!err) {
+            char receipt[40];
             removed++;
-            strcpy(strrchr(path, '.'), ".OK");
-            fs_unlink(path);
+            receipt_path(receipt, sizeof(receipt), path);
+            fs_unlink(receipt);
         }
     }
     if (!err) { next_id = 1; }
@@ -312,21 +343,25 @@ static int upload_pending(void)
     while (!(err = fs_readdir(&dir, &entry)) && entry.name[0]) {
         if (!session_name(&entry)) { continue; }
         bool audio = !strcmp(entry.name + 8, ".WAV");
+        bool video = !strcmp(entry.name + 8, ".AVI");
         char path[40], receipt[40], tail[96];
         snprintf(path, sizeof(path), DIRECTORY "/%s", entry.name);
-        snprintf(receipt, sizeof(receipt), "%s", path);
-        strcpy(strrchr(receipt, '.'), ".OK");
+        receipt_path(receipt, sizeof(receipt), path);
         if (!fs_stat(receipt, &receipt_info)) { continue; }
         struct fs_file_t file;
         fs_file_t_init(&file);
         err = fs_open(&file, path, FS_O_READ);
         if (err) { break; }
-        /* Text needs its END marker; audio needs the header sizes written by audio_end(). */
-        err = audio ? 0 : fs_seek(&file, entry.size > 95 ? entry.size - 95 : 0, FS_SEEK_SET);
-        ssize_t n = err ? err : fs_read(&file, tail, audio ? 44 : sizeof(tail) - 1);
+        /* Text needs its END marker; audio and video need the final RIFF sizes. */
+        err = audio || video ? 0 : fs_seek(&file, entry.size > 95 ? entry.size - 95 : 0, FS_SEEK_SET);
+        ssize_t n = err ? err : fs_read(&file, tail, audio ? 44 : video ? 12 : sizeof(tail) - 1);
         fs_close(&file);
         if (n < 0) { err = n; break; }
-        if (audio) {
+        if (video) {
+            uint8_t *h = (uint8_t *)tail;
+            if (n != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "AVI ", 4) ||
+                sys_get_le32(h + 4) != entry.size - 8) { continue; }
+        } else if (audio) {
             uint8_t *h = (uint8_t *)tail;
             if (n != 44 || entry.size <= 44 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4) ||
                 sys_get_le32(h + 4) != entry.size - 8 || sys_get_le32(h + 40) != entry.size - 44) { continue; }
@@ -358,4 +393,4 @@ static int cmd_sd_upload(const struct shell *sh, size_t argc, char **argv)
     shell_print(sh, "Upload retry result: %d", err);
     return err;
 }
-SHELL_CMD_ARG_REGISTER(sd_upload_pending, NULL, "Retry completed sessions (text or audio) not yet acknowledged", cmd_sd_upload, 1, 0);
+SHELL_CMD_ARG_REGISTER(sd_upload_pending, NULL, "Retry completed sessions (text, audio, video) not yet acknowledged", cmd_sd_upload, 1, 0);

@@ -1,4 +1,4 @@
-"""Receive ESP32 transcript and raw-audio uploads over the local iPhone hotspot."""
+"""Receive ESP32 transcript, raw-audio and session-video uploads over the local iPhone hotspot."""
 import argparse
 import hashlib
 import hmac
@@ -8,11 +8,13 @@ import os
 from pathlib import Path
 import re
 import secrets
+import struct
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 1024 * 1024
 MAX_AUDIO_BYTES = 512 * 1024 * 1024  # about 4.6 hours of 16 kHz 16-bit mono
+MAX_VIDEO_BYTES = 1024 * 1024 * 1024  # MJPEG AVI from the session camera
 CHUNK = 64 * 1024
 
 class Receiver(BaseHTTPRequestHandler):
@@ -43,12 +45,12 @@ class Receiver(BaseHTTPRequestHandler):
         if not self.authorized():
             self.reply(401, {"error": "Invalid upload token"})
             return
-        match = re.fullmatch(r"/upload/([0-9a-f]{2,32})/(S[0-9]{7})\.(TXT|WAV)", self.path)
+        match = re.fullmatch(r"/upload/([0-9a-f]{2,32})/(S[0-9]{7})\.(TXT|WAV|AVI)", self.path)
         if not match:
             self.reply(400, {"error": "Invalid device or filename"})
             return
-        audio = match.group(3) == "WAV"
-        limit = MAX_AUDIO_BYTES if audio else MAX_BYTES
+        kind = match.group(3)
+        limit = {"WAV": MAX_AUDIO_BYTES, "AVI": MAX_VIDEO_BYTES}.get(kind, MAX_BYTES)
         try:
             size = int(self.headers.get("Content-Length", "0"))
         except ValueError:
@@ -57,8 +59,8 @@ class Receiver(BaseHTTPRequestHandler):
             self.reply(413, {"error": f"Expected 1 to {limit} bytes with Content-Length"})
             return
         self.connection.settimeout(15)
-        if audio:
-            self.save_audio(match.group(1), match.group(2), size)
+        if kind != "TXT":
+            self.save_binary(match.group(1), match.group(2), size, kind)
             return
         try:
             body = self.rfile.read(size)
@@ -95,8 +97,8 @@ class Receiver(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
-    def save_audio(self, device, stem, size):
-        """Stream a WAV to disk without holding it in memory; publish only if complete."""
+    def save_binary(self, device, stem, size, kind):
+        """Stream a WAV or AVI to disk without holding it in memory; publish only if complete."""
         directory = self.server.output / device
         temporary = None
         try:
@@ -117,11 +119,16 @@ class Receiver(BaseHTTPRequestHandler):
                     remaining -= len(block)
                 stream.flush()
                 os.fsync(stream.fileno())
-            if remaining or not valid_wav_header(header, size):
-                self.reply(400, {"error": "Incomplete or invalid WAV"})
+            valid = valid_wav_header if kind == "WAV" else valid_avi_header
+            if remaining or not valid(header, size):
+                self.reply(400, {"error": f"Incomplete or invalid {kind}"})
                 return
+            # The hash covers the bytes as sent, so retries stay idempotent.
             sha = digest.hexdigest()
-            destination = directory / f"{stem}-{sha[:16]}.wav"
+            destination = directory / f"{stem}-{sha[:16]}.{kind.lower()}"
+            if kind == "AVI" and not destination.exists() and not add_avi_index(temporary):
+                self.reply(400, {"error": "Invalid AVI frame list"})
+                return
             if destination.exists():
                 temporary.unlink()
             else:
@@ -130,7 +137,7 @@ class Receiver(BaseHTTPRequestHandler):
             self.reply(201, {"saved": destination.name, "sha256": sha})
             print(f"Saved {destination}", flush=True)
         except (OSError, TimeoutError) as exc:
-            self.log_error("Audio upload failed: %s", exc)
+            self.log_error("%s upload failed: %s", kind, exc)
             try:
                 self.reply(500, {"error": "Upload was not acknowledged; retry later"})
             except OSError:
@@ -145,6 +152,49 @@ def valid_wav_header(header, size):
     return (len(header) == 44 and size > 44 and header[:4] == b"RIFF" and header[8:12] == b"WAVE"
             and int.from_bytes(header[4:8], "little") == size - 8
             and int.from_bytes(header[40:44], "little") == size - 44)
+
+
+def valid_avi_header(header, size):
+    """The MCU writes the final RIFF size only after the video closes cleanly."""
+    return (len(header) >= 12 and size > 224 and header[:4] == b"RIFF" and header[8:12] == b"AVI "
+            and int.from_bytes(header[4:8], "little") == size - 8)
+
+
+def add_avi_index(path):
+    """Append the idx1 index the MCU leaves out, so ordinary players can seek."""
+    with open(path, "r+b") as stream:
+        data = stream.read()
+        movi = data.find(b"LIST", 12, 512)
+        while movi >= 0 and data[movi + 8:movi + 12] != b"movi":
+            movi = data.find(b"LIST", movi + 4, 512)
+        if movi < 0:
+            return False
+        end = movi + 8 + int.from_bytes(data[movi + 4:movi + 8], "little")
+        if end != len(data):
+            return False
+        index, offset = [], movi + 12
+        while offset + 8 <= end:
+            chunk, length = data[offset:offset + 4], int.from_bytes(data[offset + 4:offset + 8], "little")
+            if offset + 8 + length > end:
+                return False
+            if chunk == b"00dc":
+                index.append(struct.pack("<4sIII", chunk, 0x10, offset - (movi + 8), length))
+            offset += 8 + length + (length & 1)
+        if not index:
+            return False
+        idx1 = b"idx1" + struct.pack("<I", 16 * len(index)) + b"".join(index)
+        stream.seek(0, os.SEEK_END)
+        stream.write(idx1)
+        stream.seek(4)
+        stream.write(struct.pack("<I", len(data) + len(idx1) - 8))
+        avih = data.find(b"avih", 12, 64)
+        if avih >= 0:  # AVIF_HASINDEX
+            flags = int.from_bytes(data[avih + 20:avih + 24], "little") | 0x10
+            stream.seek(avih + 20)
+            stream.write(struct.pack("<I", flags))
+        stream.flush()
+        os.fsync(stream.fileno())
+    return True
 
 
 def make_server(host, port, output, token):

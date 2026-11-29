@@ -185,6 +185,7 @@ int wifi_upload_file(const char *path)
     const char *name = strrchr(path, '/') + 1;
     const char *dot = strrchr(name, '.');
     bool audio = dot && !strcmp(dot, ".WAV");
+    bool video = dot && !strcmp(dot, ".AVI");
     char device[33];
     err = device_id(device);
     if (err) { return err; }
@@ -200,14 +201,15 @@ int wifi_upload_file(const char *path)
         "PUT /upload/%s/%s HTTP/1.1\r\nHost: %s:8080\r\n"
         "Authorization: Bearer %s\r\nContent-Type: %s\r\n"
         "Content-Length: %u\r\nConnection: close\r\n\r\n",
-        device, name, c.host, c.token, audio ? "audio/wav" : "text/plain", (unsigned)info.size);
+        device, name, c.host, c.token,
+        video ? "video/x-msvideo" : audio ? "audio/wav" : "text/plain", (unsigned)info.size);
     err = n >= sizeof(buffer) ? -EOVERFLOW : send_all(sock, buffer, n);
     ssize_t r = 0;
     while (!err && (r = fs_read(&file, buffer, sizeof(buffer))) > 0) { err = send_all(sock, buffer, r); }
     if (!err && r < 0) { err = r; }
     if (!err) {
-        /* Large audio files are hashed and synced on the PC before it replies. */
-        struct zsock_timeval timeout = {.tv_sec = audio ? 60 : 8};
+        /* Large audio/video files are hashed and synced on the PC before it replies. */
+        struct zsock_timeval timeout = {.tv_sec = audio || video ? 60 : 8};
         zsock_setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
         int status = read_status(sock);
         if (status < 0) { err = status; }

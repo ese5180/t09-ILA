@@ -9,3 +9,6 @@ int transcript_upload_pending(void);
 int audio_begin(void);
 int audio_write(const void *data, size_t size);
 int audio_end(void);
+void storage_take(void);
+void storage_give(void);
+int session_media_path(char *out, size_t size, const char *extension);

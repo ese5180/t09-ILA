@@ -17,6 +17,7 @@
 #include "tasr_nemo.h"
 #include "tasr_seg.h"
 #include "transcript_store.h"
+#include "camera.h"
 
 #define FRAME_BYTES 640
 #define MODEL_BYTES 5931424
@@ -362,6 +363,7 @@ static void raw_audio_loop(void)
         atomic_clear(&audio_frames);
         printk("OIDO_SESSION_BEGIN raw_audio\n");
         atomic_set(&oido_state, 7);
+        camera_start(&recording); /* Session continues without video if this fails. */
         k_thread_create(&capture_thread, capture_stack, K_THREAD_STACK_SIZEOF(capture_stack),
                         capture, NULL, NULL, NULL, 4, 0, K_NO_WAIT);
         size_t used = 0;
@@ -381,6 +383,7 @@ static void raw_audio_loop(void)
         k_thread_join(&capture_thread, K_FOREVER);
         if (used && !storage_failed && audio_write(chunk, used)) { storage_failed = true; }
         atomic_clear(&recording);
+        camera_finish();
         if (audio_end()) { storage_failed = true; }
         const char *result = atomic_get(&capture_failed) ? "capture_error" : "ok";
         printk("OIDO_SESSION_END %s elapsed_ms=%llu\n", storage_failed ? "storage_error" : result,
@@ -443,6 +446,7 @@ static void transcribe(void *a, void *b, void *c)
         tasr_seg_init(&seg, utterance, 16000 * 5);
         printk("OIDO_SESSION_BEGIN\n");
         atomic_set(&oido_state, 7);
+        camera_start(&recording); /* Session continues without video if this fails. */
         k_thread_create(&capture_thread, capture_stack, K_THREAD_STACK_SIZEOF(capture_stack),
                         capture, NULL, NULL, NULL, 4, 0, K_NO_WAIT);
         uint64_t processed_samples = 16000; /* First second is microphone warmup. */
@@ -497,6 +501,7 @@ static void transcribe(void *a, void *b, void *c)
         }
         atomic_clear(&recording);
         const char *result = atomic_get(&capture_failed) ? "capture_error" : "ok";
+        camera_finish();
         if (transcript_end(result)) { storage_failed = true; }
         printk("OIDO_SESSION_END %s elapsed_ms=%llu\n", storage_failed ? "storage_error" : result,
                (unsigned long long)transcript_elapsed_ms());

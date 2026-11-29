@@ -102,5 +102,50 @@ class ReceiverTests(unittest.TestCase):
         self.assertEqual(list(self.root.rglob("*.wav")), [])
         self.assertEqual(list(self.root.rglob("*.part")), [])
 
+    @staticmethod
+    def avi(frames, final=True):
+        """Same layout as camera.c: 224-byte header, 00dc chunks, no idx1."""
+        movi = b""
+        for frame in frames:
+            movi += b"00dc" + len(frame).to_bytes(4, "little") + frame + b"\0" * (len(frame) & 1)
+        p = lambda *v: b"".join(x.to_bytes(4, "little") for x in v)
+        h = lambda *v: b"".join(x.to_bytes(2, "little") for x in v)
+        avih = p(100000, 0, 0, 0, len(frames), 0, 1, 0, 320, 240, 0, 0, 0, 0)
+        strh = b"vidsMJPG" + p(0) + h(0, 0) + p(0, 100000, 1000000, 0, len(frames), 0, 0xFFFFFFFF, 0) + h(0, 0, 320, 240)
+        strf = p(40, 320, 240) + h(1, 24) + b"MJPG" + p(320 * 240 * 3, 0, 0, 0, 0)
+        strl = b"strl" + b"strh" + p(len(strh)) + strh + b"strf" + p(len(strf)) + strf
+        hdrl = b"hdrl" + b"avih" + p(len(avih)) + avih + b"LIST" + p(len(strl)) + strl
+        body = b"AVI " + b"LIST" + p(len(hdrl)) + hdrl + b"LIST" + p(4 + len(movi)) + b"movi" + movi
+        assert len(body) + 8 == 224 + len(movi)
+        return b"RIFF" + p(len(body) if final else 0) + body
+
+    def test_video_upload_gets_index(self):
+        frames = [b"\xff\xd8" + bytes([i]) * (100 + i) + b"\xff\xd9" for i in range(3)]
+        body = self.avi(frames)
+        path = "/upload/1234abcd/S0000003.AVI"
+        self.assertEqual(self.put(body, path=path), 201)
+        self.assertEqual(self.put(body, path=path), 201)
+        files = list(self.root.rglob("*.avi"))
+        self.assertEqual(len(files), 1)
+        saved = files[0].read_bytes()
+        expected = bytearray(body)
+        expected[44] |= 0x10  # receiver sets AVIF_HASINDEX
+        self.assertEqual(saved[8:len(body)], bytes(expected[8:]))
+        self.assertEqual(int.from_bytes(saved[4:8], "little"), len(saved) - 8)
+        idx = saved[len(body):]
+        self.assertEqual(idx[:4], b"idx1")
+        self.assertEqual(int.from_bytes(idx[4:8], "little"), 16 * len(frames))
+        first_offset = int.from_bytes(idx[16:20], "little")
+        movi = body.find(b"movi")
+        self.assertEqual(saved[movi + first_offset:movi + first_offset + 4], b"00dc")
+        self.assertEqual(int.from_bytes(saved[32 + 12:32 + 16], "little") & 0x10, 0x10)
+        self.assertEqual(list(self.root.rglob("*.part")), [])
+
+    def test_unfinished_video_rejected(self):
+        frames = [b"\xff\xd8abc\xff\xd9"]
+        self.assertEqual(self.put(self.avi(frames, final=False), path="/upload/1234abcd/S0000003.AVI"), 400)
+        self.assertEqual(list(self.root.rglob("*.avi")), [])
+        self.assertEqual(list(self.root.rglob("*.part")), [])
+
 if __name__ == "__main__":
     unittest.main()

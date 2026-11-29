@@ -10,4 +10,27 @@ config LABLENS_EDGE_PROCESSING
 	  (/SD:/SESSIONS/S*.WAV) that is uploaded over Wi-Fi for processing on
 	  the computer.
 
+config LABLENS_CAMERA
+	bool "Record OV2640 MJPEG video during sessions"
+	default y
+	select VIDEO
+	help
+	  Each session also records 320x240 JPEG frames from the XIAO Sense
+	  camera into /SD:/SESSIONS/S*.AVI (MJPEG). The video starts and stops
+	  with the microphone and uploads over Wi-Fi after the session ends.
+	  If the camera or its PSRAM buffers are unavailable, sessions
+	  continue without video.
+
+config LABLENS_CAMERA_FPS
+	int "Frames per second kept in the session video"
+	depends on LABLENS_CAMERA
+	default 10
+	range 1 25
+
+config LABLENS_CAMERA_JPEG_QS
+	int "OV2640 JPEG quantization scale (higher = smaller, lower quality)"
+	depends on LABLENS_CAMERA
+	default 16
+	range 5 100
+
 source "Kconfig.zephyr"

@@ -329,3 +329,26 @@ closed recordings upload. Both kinds share numbering, receipts, ``sd_upload_pend
 and ``sd_clear_sessions``. The receiver streams WAVs up to 512 MiB to
 ``output/transcripts/wifi/<device-id>/S*-<hash>.wav``. Rebuild after changing the
 flag. Upload time grows with recording length; physical throughput is untested.
+
+Session video (feature/camera)
+------------------------------
+With ``CONFIG_LABLENS_CAMERA=y`` (default), every session also records the XIAO
+Sense OV2640 camera. Video starts and stops with the microphone (button or
+``oido_start``/``oido_stop``) and is saved as ``/SD:/SESSIONS/S*.AVI`` (MJPEG,
+320x240, ``CONFIG_LABLENS_CAMERA_FPS`` = 10). Expect roughly 4-6 MB per minute;
+``CONFIG_LABLENS_CAMERA_JPEG_QS`` trades size for quality (higher = smaller).
+
+The AVI's RIFF size is written when the session stops, so an interrupted video
+is never uploaded. After the session, the transcript (or WAV) and the AVI upload
+like other sessions; the video's receipt is ``S*.VOK``. The receiver validates the
+AVI, appends the ``idx1`` index players use for seeking, and saves
+``output/transcripts/wifi/<device-id>/S*-<hash>.avi``.
+
+Memory: three 115 KB frame buffers (about 0.35 MB) are allocated from PSRAM at the
+first session, after Oido has loaded. If they don't fit, the board prints
+``Camera: insufficient PSRAM ...`` and sessions continue without video; the same
+happens if the camera does not respond. Upstream's ESP32 camera interface sizes
+buffers from its own format, so the firmware gives it a 240x240 RGB565 size and
+sets only the sensor to JPEG; each frame ends at VSYNC and is trimmed at its JPEG
+end marker. Frame rate with Oido running, SD write load and upload time over the
+hotspot require testing on the board.
