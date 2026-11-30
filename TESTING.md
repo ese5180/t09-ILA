@@ -705,22 +705,22 @@ actually confirmed it yet — don't fill a blank in from memory, go run it.
 
 ### Hardware Requirements Specification
 
-| ID | Requirement | Status | Proof pointer |
-|---|---|---|---|
-| HRS-01 | XIAO ESP32-S3 Sense, 8 MB PSRAM, for processing and BLE communication with a computer | Confirmed | §0.1 boot log `Found 8MB PSRAM device`; §1.2 BLE connect/pair |
-| HRS-02 | Included camera captures experiment observations | Confirmed | §4 step 4 `Camera ready: 320x240 MJPEG...`; step 6 `Camera saved: ..., N frames, 0 bad frames` |
-| HRS-03 | Included PDM digital microphone for verbal notes | Confirmed | §4 step 4 `Microphone: recording started`; step 6 `Microphone: recording stopped` |
-| HRS-04 | microSD slot + 32 GB microSDHC card for event storage and media buffering | Confirmed | §4 step 9 `sd_ls /SD:/SESSIONS` showing saved session files *(note: FAT32 storage/retrieval is confirmed; the card's actual 32 GB capacity specifically has never been checked — don't claim that number without looking)* |
-| HRS-05 | Tactile button + status LED for recording controls and visible device state | Confirmed | §4 step 4 `Button: START requested` / LED on; step 6 LED off |
+| ID | Requirement | Status | Proof pointer | How to run it yourself / what's blocking you |
+|---|---|---|---|---|
+| HRS-01 | XIAO ESP32-S3 Sense, 8 MB PSRAM, for processing and BLE communication with a computer | Confirmed | §0.1 boot log `Found 8MB PSRAM device`; §1.2 BLE connect/pair | **Runnable right now, no SD card or session needed.** Flash either board, open the serial monitor, check for the PSRAM line at boot; scan for it over BLE to confirm comms. |
+| HRS-02 | Included camera captures experiment observations | Confirmed | §4 step 4 `Camera ready: 320x240 MJPEG...`; step 6 `Camera saved: ..., N frames, 0 bad frames` | **Blocked without an SD card.** Camera only inits once a session starts (§4 step 4), and `oido_start` is refused with no card inserted. Insert a FAT32 card, then run §4 steps 1/4/6. |
+| HRS-03 | Included PDM digital microphone for verbal notes | Confirmed | §4 step 4 `Microphone: recording started`; step 6 `Microphone: recording stopped` | **Blocked without an SD card** — same session-start gate as HRS-02. |
+| HRS-04 | microSD slot + 32 GB microSDHC card for event storage and media buffering | Confirmed | §4 step 9 `sd_ls /SD:/SESSIONS` showing saved session files *(note: FAT32 storage/retrieval is confirmed; the card's actual 32 GB capacity specifically has never been checked — don't claim that number without looking)* | **Can't validate at all without a physical SD card** — this is the one requirement with no workaround. |
+| HRS-05 | Tactile button + status LED for recording controls and visible device state | Confirmed | §4 step 4 `Button: START requested` / LED on; step 6 LED off | **Partially runnable without SD:** pressing the button with no card confirms the refusal path works (correct error handling), but the actual recording-state behavior (LED on/off, button starting/stopping a real session) needs a card — same gate as HRS-02/03. |
 
 ### Software Requirements Specification
 
-| ID | Requirement | Status | Proof pointer |
-|---|---|---|---|
-| SRS-01 | Local vision subsystem evaluates activity/inactivity, hand/pipette movement, tube handling; reports uncertain observations as unknown | **Unconfirmed** | |
-| SRS-02 | Each event includes event ID, session ID, device-relative timestamp, synchronized wall-clock time (when available), event type, source, and applicable confidence/protocol-step/media references | **Unconfirmed** | |
-| SRS-03 | BLE carries session commands, status, time sync, compact events; local logging continues through disconnection within storage limits; acknowledgments + duplicate detection on reconnection | Partially confirmed | §1.2 notify-after-pair + the BLE re-advertise-on-disconnect fix (this session) cover the connection/reconnection mechanics. **Unconfirmed:** logging continuing through a disconnection, and ack/duplicate-detection behavior specifically — nobody has forced a disconnect mid-logging and checked |
-| SRS-04 | Cloud processing generates transcripts and protocol-related observations for researcher review, preserving corrections and links to source records | Partially confirmed | §4 steps 7-8 (`Transcript: [start - end s] ...` + `Wi-Fi uploaded: ...`) cover transcript generation and upload. **Unconfirmed:** the "protocol-related observations" half depends on SRS-01's vision output, and no correction-preservation flow has been tested |
+| ID | Requirement | Status | Proof pointer | How to run it yourself / what's blocking you |
+|---|---|---|---|---|
+| SRS-01 | Local vision subsystem evaluates activity/inactivity, hand/pipette movement, tube handling; reports uncertain observations as unknown | **Unconfirmed** | | **Not runnable by you regardless of hardware.** This is Amy's CV work on `feature/computer-vision`; blocked until that lands, not an SD-card or board issue. |
+| SRS-02 | Each event includes event ID, session ID, device-relative timestamp, synchronized wall-clock time (when available), event type, source, and applicable confidence/protocol-step/media references | **Unconfirmed** | | **Blocked without an SD card.** Events are only generated during a live session (same gate as HRS-02/03) — once you have a card, check the actual BLE event payload against this field list. |
+| SRS-03 | BLE carries session commands, status, time sync, compact events; local logging continues through disconnection within storage limits; acknowledgments + duplicate detection on reconnection | Partially confirmed | §1.2 notify-after-pair + the BLE re-advertise-on-disconnect fix (this session) cover the connection/reconnection mechanics. **Unconfirmed:** logging continuing through a disconnection, and ack/duplicate-detection behavior specifically — nobody has forced a disconnect mid-logging and checked | **The connection-mechanics half is runnable right now** on a `lablens/` board, no SD needed (pair, disconnect, reconnect, confirm it re-advertises). **The logging-continuity half is blocked without an SD card** — you need an active session to disconnect out of. |
+| SRS-04 | Cloud processing generates transcripts and protocol-related observations for researcher review, preserving corrections and links to source records | Partially confirmed | §4 steps 7-8 (`Transcript: [start - end s] ...` + `Wi-Fi uploaded: ...`) cover transcript generation and upload. **Unconfirmed:** the "protocol-related observations" half depends on SRS-01's vision output, and no correction-preservation flow has been tested | **Transcript-generation half: blocked without an SD card** (needs a full §4 session). **Protocol-observations half: blocked on SRS-01/Amy regardless of hardware.** |
 
 **Bottom line:** the hardware side (HRS) is in good shape — every line has a
 real, already-demonstrated pointer. The software side (SRS) is where the
