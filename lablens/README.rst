@@ -193,6 +193,43 @@ a new release. Rebuilding the same version replaces that version's image;
 other versions remain. Use these files for BLE FOTA. Zephyr retains its normal
 build-directory image for west flash and other tooling. No manual copy is needed.
 
+Microphone power comparison (normal and low-power images)
+--------------------------------------------------------
+
+``CONFIG_LABLENS_MIC_LOW_POWER`` in Kconfig selects the microphone capture
+rate. Normal (n) captures 16 kHz PCM at a nominal 1.024 MHz PDM clock; low
+power (y) captures 8 kHz PCM at a nominal 512 kHz PDM clock. Each still
+captures 20 ms per DMA block. The WAV header records its actual sample rate,
+and the low-power image expands samples to 16 kHz for Oido after capture.
+The camera, Wi-Fi, LED and transcription settings are unchanged. The audio
+bandwidth is lower in the low-power image; validate speech recognition.
+
+Amy's two signed comparison builds are exported to these separate directories::
+
+    lablens/output/firmware/mic-normal/2.3.1+0.signed.bin
+    lablens/output/firmware/mic-low-power/2.3.1+0.signed.bin
+
+The low-power build uses ``lablens/config/mic-low-power.conf`` as an extra
+Kconfig fragment. Flash the application-only domain from the repository root
+with the correct serial device, one image at a time::
+
+    west flash -d build/lablens-mic-normal --domain lablens --no-rebuild --esp-device /dev/cu.usbmodem1101 --reset-type watchdog-reset
+    west flash -d build/lablens-mic-low-power --domain lablens --no-rebuild --esp-device /dev/cu.usbmodem1101 --reset-type watchdog-reset
+
+For each image, connect the logic analyzer ground to board GND and probe
+PDM CLK (GPIO42) on the Sense expansion board using a suitable accessible
+test point. Optionally probe PDM DATA (GPIO41) and the recording LED on D1
+(GPIO2). Use a 3.3 V-compatible analyzer with at least 10 MS/s. With the SD
+card inserted, run ``oido_status`` to verify the selected clock, then start a
+session using ``oido_start`` or the button. Capture the steady recording
+portion (not Wi-Fi upload or post-capture transcription); stop with
+``oido_stop`` or the button. Compare clock periods, expected approximately
+0.977 us and 1.953 us, respectively. Use a power profiler such as the PPK2
+to measure mean current over equal recording windows with identical power
+supply, camera scene, Wi-Fi state and LED setup. A logic analyzer verifies
+frequency, not current or energy. The lower clock is a proposed power-saving
+configuration; the actual current difference must be measured on hardware.
+
 Standalone button control (v2.1.3)
 ---------------------------------
 The MCU initializes the button and recording worker at boot, independently of
@@ -508,9 +545,10 @@ camera continues saving the normal AVI to the microSD card. The laptop runs YOLO
 and serves a local browser UI on port 8080. The displayed detections and
 centroid-motion observations use the ESP32 session clock in milliseconds; they
 are geometric observations, not confirmed actions. The uploaded transcript is
-shown when the session ends and the existing upload completes. GPT insights are
+shown when the session ends and the existing upload completes. AI insights are
 generated only after clicking the UI button; the selected transcript, CV events,
-and optional protocol text are sent from the laptop to the OpenAI Responses API.
+and optional protocol text are sent from the laptop to the selected Claude or
+OpenAI API.
 CV event JSONL and the merged timeline are saved under
 ``lablens/output/cv/live/``.
 
@@ -519,18 +557,28 @@ start path opens the AVI on SD before it starts camera capture. It also requires
 the firmware changes in this branch to be built and flashed. Join the ESP32 and
 laptop to the same 2.4 GHz hotspot, run ``wifi_test`` on the board, then start
 the host app from the repository root using the Python environment where
-``ultralytics`` and ``opencv-python`` are installed. Set ``OPENAI_API_KEY``
-before launching to enable summary generation::
+``ultralytics`` and ``opencv-python`` are installed. Set ``ANTHROPIC_API_KEY``
+before launching to enable summary generation. On macOS (zsh), use a hidden
+prompt to enter the key without storing it in shell history::
 
-    export OPENAI_API_KEY="YOUR_API_KEY"
+    read -rs 'ANTHROPIC_API_KEY?Paste Claude API key and press Return: '
+    printf '\n'
+    export ANTHROPIC_API_KEY
+
+To replace the key, wait for recordings and uploads to finish, stop the
+dashboard with Ctrl+C, repeat these commands, and relaunch it in the same
+terminal. No firmware rebuild or flash is needed. See the Mac demo walkthrough
+for the exact launch command.
 
 Then run the app with the trained weights::
 
-    python lablens/tools/lablens_live_demo.py --model lablens/output/cv/training/chemeq25-yolo11n/weights/best.pt
+    python lablens/tools/lablens_live_demo.py --provider anthropic --model lablens/output/cv/training/chemeq25-yolo11n/weights/best.pt
 
-Open ``http://127.0.0.1:8080`` on the laptop. The app uses
-``gpt-6.2-sol`` by default, or ``--model-name`` / ``OPENAI_MODEL`` to choose a
-different API model. The API key stays on the laptop and is never sent to the
+Open ``http://127.0.0.1:8080`` on the laptop. The app selects Claude if
+``ANTHROPIC_API_KEY`` is set and uses ``claude-sonnet-5-5`` by default. Use
+``--model-name`` or ``ANTHROPIC_MODEL`` to choose another Claude model. For
+OpenAI, set ``OPENAI_API_KEY`` and use ``--provider openai``; choose its model
+with ``--model-name`` or ``OPENAI_MODEL``. The API key stays on the laptop and is never sent to the
 ESP32 or browser. To run camera preview without CV while the model is unavailable,
 omit ``--model``. Stop the app with ``Ctrl+C``. Keep this terminal open
 through recording and post-session transcript upload.

@@ -209,6 +209,30 @@ If the device resets without confirmation, MCUboot reverts to the previous appli
 Our bootloader is 52.6 KiB. Our existing application code is 419.3 KiB. The application receives the firmware through its MCUmgr service over BLE and writes it into the secondary flash slot. BLE transports the firmware from the phone to the XIAO. BLE was chosen because it works directly with a nearby phone, and it does not require Wi-Fi network provisioning. The downloaded firmware images are stored in the secondary partition of the onboard external SPI NOR flash. \\
 If there is an invalid signature, then the MCU boot will reject it because it verifies it with the public key. If there is a corrupted firmware download, then the image hash and signature validation will detect it.
 
+## LabLens dashboard: update the Claude API key
+
+The API key is only needed for **Generate AI summary**. Recording, uploading, and viewing history work without it. See [DEMO.md](DEMO.md) for the full Mac demo setup.
+
+1. Create or copy a new key from [Claude Console API keys](https://platform.claude.com/settings/keys).
+2. Wait for any recording or pending upload to finish, then stop the dashboard with `Ctrl+C` in its Mac terminal.
+3. In that same terminal, run the following (macOS zsh). Paste the new key at the hidden prompt and press Return:
+
+   ```zsh
+   read -rs 'ANTHROPIC_API_KEY?Paste Claude API key and press Return: '
+   printf '\n'
+   export ANTHROPIC_API_KEY
+   ```
+
+4. Restart the dashboard from the repository root:
+
+   ```zsh
+   .cv-venv/bin/python lablens/tools/lablens_live_demo.py --provider anthropic --model lablens/output/cv/training/chemeq25-yolo11n/weights/best.pt
+   ```
+
+5. Open [the dashboard](http://127.0.0.1:8080/), record a session, and click **Generate AI summary**.
+
+The key is exported only in the current terminal session; repeat the setup in a new terminal. Never commit the key or paste it into the ESP32 shell. There is no firmware rebuild or flash required. Claude API billing is separate from the Claude chat subscription. To use OpenAI instead, export `OPENAI_API_KEY` and launch with `--provider openai`.
+
 ## Firmware build and management
 
 The maintained signed BLE/MCUboot and Memfault application is in [lablens](lablens/README.rst). That README contains direct west build/flash commands, configuration scopes and validation steps.

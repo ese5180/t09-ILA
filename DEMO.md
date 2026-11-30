@@ -46,18 +46,21 @@ If the hotspot itself changed, reset the board after saving and reconnect minite
 2. Press the external recording button once. Check that the LED lights, the serial console says **live preview active**, and waving in front of the lens changes the browser image. Preview uses UDP 8081, separate from the HTTP connection checked by wifi_test.
 3. Hold the object in view for a few seconds, move it slowly, and narrate for 15–20 seconds. Look for a label, detector score, and timestamp. A label can be wrong; show the image alongside it.
 4. Press the button once to stop. Leave the board and receiver running. Watch for **Camera saved**, **transcription complete**, and **Wi-Fi uploaded** for the matching TXT. The transcript panel should show recognized speech and counts of object detections within each time window. Repeated detections can be the same object across frames.
-5. Open **Recording history ↗** or http://127.0.0.1:8080/history to read uploaded transcripts and download received media. The page lists laptop copies. In the current edge transcription mode WAV stays on SD. An AVI can also remain on SD if its upload failed.
+5. Open **Recording history ↗** or http://127.0.0.1:8080/history to read uploaded transcripts and download received media. The **Video upload progress** panel updates automatically while chunks arrive, shows received bytes and the total, and adds a download link when validation finishes. If data stops arriving and the board reports an error, retry with `sd_upload_pending` after processing finishes. The page lists laptop copies. In the current edge transcription mode WAV stays on SD. An AVI can also remain on SD if its upload failed.
 
-## 4. Optional GPT summary
+## 4. Optional Claude AI summary
 
-The receiver reads OPENAI_API_KEY from the shell where it starts. If needed, run these commands one at a time in tab A **before launching the receiver**, pasting the key at the hidden prompt:
+To set or replace the API key, first copy a new key from [Claude Console API keys](https://platform.claude.com/settings/keys). If the dashboard is already running, wait until any recording and uploads finish, then stop it with **Ctrl+C** in tab A. Run these commands in tab A **before relaunching the receiver**, pasting the key at the hidden prompt:
 
 ```zsh
-read -rs 'OPENAI_API_KEY?Paste API key and press Return: '
-export OPENAI_API_KEY
+read -rs 'ANTHROPIC_API_KEY?Paste Claude API key and press Return: '
+printf '\n'
+export ANTHROPIC_API_KEY
 ```
 
-After the transcript appears, click **Generate GPT summary**. This sends transcript, CV observations, and optional protocol text to the API. If it reports credit_balance_exhausted, continue demonstrating the local timeline and history. Neither needs API credits.
+Rerun the dashboard command in step 1 (Claude is automatically selected when `ANTHROPIC_API_KEY` is set, or explicitly add `--provider anthropic`). The exported key lasts for this terminal session only; it is not stored in firmware or the repository. Replacing it does not require rebuilding or flashing the ESP32. For OpenAI, use `OPENAI_API_KEY` and `--provider openai` instead.
+
+After the transcript appears, click **Generate AI summary**. This sends transcript, CV observations, and optional protocol text to the selected API. If the API reports insufficient credits, continue demonstrating the local timeline and history. Neither needs API credits.
 
 ## 5. Recover evidence and finish
 

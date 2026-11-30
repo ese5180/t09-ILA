@@ -1,4 +1,4 @@
-"""Live LabLens browser demo: UDP camera preview, laptop YOLO, transcript and GPT insights.
+"""Live LabLens browser demo: UDP camera preview, laptop YOLO, transcript and AI insights.
 
 The device sends authenticated JPEG fragments to UDP 8081 while retaining its
 normal SD recording and post-session uploads to the HTTP receiver on 8080.
@@ -30,6 +30,8 @@ TOKEN_SIZE = 32
 ANNOUNCE, FRAME, STOP = 1, 2, 3
 SEGMENT_RE = re.compile(r"^\[(\d+)\.(\d{3}) - (\d+)\.(\d{3}) s\]\s*(.*)$")
 MAX_FRAME_BYTES = 512 * 1024
+SUMMARY_MODELS = {"openai": "gpt-6.2-sol", "anthropic": "claude-sonnet-5-5"}
+SUMMARY_KEYS = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
 
 
 def parse_transcript(path):
@@ -59,12 +61,13 @@ def map_detections(segments, events):
 
 
 class LiveDemo:
-    def __init__(self, token, output, model_path=None, model_name="gpt-6.2-sol"):
+    def __init__(self, token, output, model_path=None, model_name=None, provider="openai"):
         self.token = token.encode("ascii")
         self.output = Path(output)
         self.cv_output = Path(__file__).resolve().parents[1] / "output" / "cv" / "live"
         self.model_path = Path(model_path) if model_path else None
-        self.model_name = model_name
+        self.summary_provider = provider
+        self.model_name = model_name or os.environ.get(provider.upper() + "_MODEL") or SUMMARY_MODELS[provider]
         self.lock = threading.RLock()
         self.pending = None
         self.jpeg = None
@@ -280,37 +283,50 @@ class LiveDemo:
                     "model_loaded": self.detector is not None}
 
     def summarize(self, protocol):
-        key = os.environ.get("OPENAI_API_KEY", "").strip()
+        provider = self.summary_provider
+        key_var = SUMMARY_KEYS[provider]
+        key = os.environ.get(key_var, "").strip()
         if not key:
-            raise ValueError("Set OPENAI_API_KEY in the terminal before starting the demo.")
+            raise ValueError(f"Set {key_var} in the terminal before starting the demo.")
         state = self.state()
         if not state["session_id"]:
             raise ValueError("No live session has been received yet.")
         evidence = {"session_id": state["session_id"], "protocol": protocol[:6000],
                     "timestamped_transcript": state["transcript"][-300:],
                     "timestamped_cv_observations": state["events"][-500:]}
-        body = json.dumps({"model": self.model_name,
-            "instructions": ("Summarize a lab procedure from timestamped transcript and computer-vision "
+        instructions = ("Summarize a lab procedure from timestamped transcript and computer-vision "
                 "observations. Separate directly supported observations from hypotheses. YOLO detections "
                 "and centroid motion are uncertain visual evidence; do not claim a completed action such "
                 "as pipetting unless evidence supports it. Identify possible protocol deviations as "
                 "questions for researcher review, cite timestamps in milliseconds, and never present "
-                "inferences as confirmed experimental records."),
-            "input": json.dumps(evidence, ensure_ascii=False), "store": False,
-            "max_output_tokens": 1200}).encode("utf-8")
-        request = Request("https://api.openai.com/v1/responses", data=body,
-                          headers={"Authorization": f"Bearer {key}",
-                                   "Content-Type": "application/json"}, method="POST")
+                "inferences as confirmed experimental records.")
+        evidence_text = json.dumps(evidence, ensure_ascii=False)
+        if provider == "anthropic":
+            service = "Claude"
+            url = "https://api.anthropic.com/v1/messages"
+            headers = {"x-api-key": key, "anthropic-version": "2026-10-21", "Content-Type": "application/json"}
+            payload = {"model": self.model_name, "system": instructions, "max_tokens": 1200,
+                       "messages": [{"role": "user", "content": evidence_text}]}
+        else:
+            service = "OpenAI"
+            url = "https://api.openai.com/v1/responses"
+            headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+            payload = {"model": self.model_name, "instructions": instructions, "input": evidence_text,
+                       "store": False, "max_output_tokens": 1200}
+        request = Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
         try:
             with urlopen(request, timeout=90) as response:
                 result = json.loads(response.read().decode("utf-8"))
         except HTTPError as exc:
             details = exc.read(1000).decode("utf-8", errors="replace")
-            raise ValueError(f"OpenAI API returned HTTP {exc.code}: {details}") from exc
+            raise ValueError(f"{service} API returned HTTP {exc.code}: {details.replace(key, '[redacted]')}") from exc
         except (URLError, TimeoutError) as exc:
-            raise ValueError(f"Could not reach OpenAI API: {exc}") from exc
-        output = result.get("output_text")
-        if not output:
+            raise ValueError(f"Could not reach {service} API: {exc}") from exc
+        if provider == "anthropic":
+            output = "\n".join(block.get("text", "") for block in result.get("content", []) if block.get("type") == "text")
+        else:
+            output = result.get("output_text")
+        if provider == "openai" and not output:
             pieces = []
             for item in result.get("output", []):
                 for content in item.get("content", []):
@@ -322,6 +338,65 @@ class LiveDemo:
         with self.lock:
             self.summary = output
         return output
+
+
+HISTORY_UPLOAD_SCRIPT = r'''<script>
+const bytes = n => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(2) + ' MB';
+function downloadLink(upload) {
+    const a = document.createElement('a');
+    a.href = '/recordings/' + upload.device + '/' + upload.filename;
+    a.download = '';
+    a.textContent = 'Download AVI · ' + upload.filename;
+    return a;
+}
+function renderUploads(uploads) {
+    const panel = document.getElementById('upload-progress');
+    panel.replaceChildren();
+    if (!uploads.length) {
+        panel.textContent = 'No video transfers observed since the receiver started.';
+        return;
+    }
+    for (const upload of uploads) {
+        const row = document.createElement('div');
+        row.className = 'upload-row';
+        const bar = document.createElement('progress');
+        bar.max = upload.total;
+        bar.value = upload.received;
+        bar.setAttribute('aria-label', upload.session + ' upload progress');
+        const percent = Math.floor(100 * upload.received / upload.total);
+        let status = 'Uploading';
+        if (upload.state === 'complete') status = 'Complete';
+        else if (upload.state === 'failed') status = 'Not saved; retry upload';
+        else if (upload.state === 'finalizing') status = 'Validating and saving';
+        else if (upload.idle_seconds > 15) status = 'Waiting for data (' + Math.floor(upload.idle_seconds) + ' s idle)';
+        const label = document.createElement('div');
+        label.textContent = upload.session + ' · Device ' + upload.device + ' · ' + status;
+        const detail = document.createElement('small');
+        detail.textContent = percent + '% · ' + bytes(upload.received) + ' / ' + bytes(upload.total);
+        row.append(label, bar, detail);
+        if (upload.state === 'complete' && upload.filename) {
+            const link = document.createElement('p');
+            link.append(downloadLink(upload));
+            row.append(link);
+            const placeholder = document.getElementById('video-' + upload.device + '-' + upload.session);
+            if (placeholder) placeholder.replaceChildren(downloadLink(upload));
+        }
+        panel.append(row);
+    }
+}
+async function pollUploads() {
+    try {
+        const response = await fetch('/api/uploads', {cache: 'no-store'});
+        if (!response.ok) throw new Error('Progress unavailable');
+        renderUploads((await response.json()).uploads);
+        document.getElementById('upload-connection').textContent = '';
+    } catch (error) {
+        document.getElementById('upload-connection').textContent = 'Receiver unavailable; reconnecting…';
+    }
+    setTimeout(pollUploads, 2000);
+}
+pollUploads();
+</script>'''
 
 
 class LiveHandler(Receiver):
@@ -338,9 +413,14 @@ class LiveHandler(Receiver):
                 rows.setdefault(key, []).append(file)
         parts = ['<!doctype html><meta charset="utf-8"><title>Recording history</title>',
                  '<style>body{font:16px system-ui;max-width:55em;margin:3em auto;padding:1em}'
-                 'section{border-top:1px solid #ccc;padding:1em 0}pre{white-space:pre-wrap}</style>',
+                 'section{border-top:1px solid #ccc;padding:1em 0}pre{white-space:pre-wrap}'
+                 '.upload-row{padding:.8em 0;border-bottom:1px solid #eee}'
+                 'progress{display:block;width:100%;height:1.1em;accent-color:#1478a8;margin:.4em 0}'
+                 '.upload-row small{color:#42687d;font-variant-numeric:tabular-nums}</style>',
                  '<a href="/">Back to live dashboard</a><h1>Recording history</h1>',
-                 '<p>Files received on this laptop. Open a transcript or download a recording.</p>']
+                 '<p>Files received on this laptop. Open a transcript or download a recording.</p>',
+                 '<section><h2>Video upload progress</h2><div id="upload-progress">Checking receiver…</div>'
+                 '<small id="upload-connection" role="status"></small></section>']
         if not rows:
             parts.append('<p>No recordings received yet.</p>')
         for (device, session), files in sorted(rows.items(), reverse=True):
@@ -354,8 +434,9 @@ class LiveHandler(Receiver):
                     parts.append(f'<p><a href="/recordings/{device}/{file.name}" download>'
                                  f'Download {file.suffix[1:].upper()} · {file.name}</a></p>')
             if not any(file.suffix == ".avi" for file in files):
-                parts.append('<p>Video has not been received on this laptop.</p>')
+                parts.append(f'<p id="video-{device}-{session}">Video has not been received on this laptop.</p>')
             parts.append('</section>')
+        parts.append(HISTORY_UPLOAD_SCRIPT)
         body = ''.join(parts).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -364,6 +445,17 @@ class LiveHandler(Receiver):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path == "/api/uploads":
+            if not self.local_only():
+                return self.reply(403, {"error": "Local access only"})
+            now = time.monotonic()
+            with self.server.video_progress_lock:
+                uploads = [dict(item, idle_seconds=max(0, now - item["updated"]))
+                           for item in self.server.video_progress.values()]
+            for item in uploads:
+                item.pop("updated")
+            uploads.sort(key=lambda item: (item["state"] == "complete", item["device"], item["session"]))
+            return self.reply(200, {"uploads": uploads})
         if self.path == "/history" or self.path.startswith("/recordings/"):
             if not self.local_only():
                 return self.reply(403, {"error": "Local access only"})
@@ -433,7 +525,7 @@ UI = r'''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" 
 <style>body{font:15px system-ui;margin:0;background:#f3f5f7;color:#17212b}header{background:#12354a;color:white;padding:18px 24px}main{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(320px,1fr);gap:16px;padding:16px;max-width:1400px;margin:auto}.card{background:white;border-radius:12px;padding:16px;box-shadow:0 1px 5px #0001}.video{background:#111;min-height:300px;display:grid;place-items:center;border-radius:8px;overflow:hidden}.video img{width:100%;height:auto;max-height:70vh;object-fit:contain}small,.muted{color:#687783}.pill{display:inline-block;padding:5px 10px;border-radius:99px;background:#e9eef2}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.scroll{height:300px;overflow:auto}.row{padding:9px 0;border-bottom:1px solid #e7ebee}button{background:#1478a8;color:white;border:0;padding:10px 14px;border-radius:7px;cursor:pointer}textarea{box-sizing:border-box;width:100%;min-height:90px;padding:10px;border:1px solid #ccd5dc;border-radius:7px}pre{white-space:pre-wrap}.event-time{font-variant-numeric:tabular-nums;color:#42687d}@media(max-width:850px){main,.grid{grid-template-columns:1fr}}.history-button{display:inline-block;background:white;color:#12354a;border-radius:7px;padding:8px 14px;text-decoration:none;font-weight:600}.history-button:hover{text-decoration:underline}</style></head><body>
 <header><b>LabLens</b> · Live procedure demo <span id="status" class="pill">Waiting for device…</span> · <a class="history-button" href="/history" target="_blank" rel="noopener">Recording history ↗</a></header><main>
 <section class="card"><h2>Camera and CV</h2><div class="video"><img src="/mjpeg" alt="Waiting for ESP32 camera frames"></div><p class="muted">Preview is streamed from the ESP32. CV runs on this laptop. Session time is milliseconds from recording start.</p><div id="meta" class="muted"></div><h3>Timestamped detections and motion</h3><div id="events" class="scroll"></div></section>
-<section><div class="card"><h2>Procedure insight</h2><label for="protocol">Protocol (optional)</label><textarea id="protocol" placeholder="Paste the expected steps to compare against observations…"></textarea><p><button id="summarize">Generate GPT summary</button> <small>Uses OPENAI_API_KEY on this computer; transcript and CV events are sent to the OpenAI API when clicked.</small></p><pre id="summary" class="muted">Summary will appear here.</pre></div><div class="card" style="margin-top:16px"><h2>Transcript</h2><div id="transcript" class="scroll muted">Waiting for the session transcript upload (it arrives after recording stops).</div></div></section></main>
+<section><div class="card"><h2>Procedure insight</h2><label for="protocol">Protocol (optional)</label><textarea id="protocol" placeholder="Paste the expected steps to compare against observations…"></textarea><p><button id="summarize">Generate AI summary</button> <small>Uses the configured Claude or OpenAI API key on this computer; transcript and CV events are sent to that provider when clicked.</small></p><pre id="summary" class="muted">Summary will appear here.</pre></div><div class="card" style="margin-top:16px"><h2>Transcript</h2><div id="transcript" class="scroll muted">Waiting for the session transcript upload (it arrives after recording stops).</div></div></section></main>
 <script>const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));function render(s){let status=document.querySelector('#status');status.textContent=s.active?'Recording · '+s.session_id:(s.session_id?'Stopped · '+s.session_id:'Waiting for device…');document.querySelector('#meta').textContent=(s.model_loaded?'Model: '+s.model:'No CV model loaded; showing camera only')+(s.error?' · '+s.error:'');let ev=[...s.events].reverse();document.querySelector('#events').innerHTML=ev.length?ev.map(e=>`<div class="row"><span class="event-time">${(e.timestamp_ms/1000).toFixed(3)}s</span> · ${esc(e.type)}${e.label?' · '+esc(e.label):''}${e.confidence?' · '+(e.confidence*100).toFixed(0)+'%':''}${e.track_id!=null?' · track '+e.track_id:''}</div>`).join(''):'No CV events yet.';document.querySelector('#transcript').innerHTML=s.transcript.length?s.transcript.map(t=>`<div class="row"><span class="event-time">${(t.timestamp_ms/1000).toFixed(3)}–${(t.end_timestamp_ms/1000).toFixed(3)}s</span> · ${esc(t.text || "(no recognized speech)")}<br><small>${esc(Object.entries(t.detection_counts || {}).map(([label,n])=>label+" × "+n).join(", ") || "No detections in this window")}</small></div>`).join(''):(s.transcript_file?'No timestamped segments parsed.':'Transcript appears after device upload completes.');if(s.summary)document.querySelector('#summary').textContent=s.summary}async function poll(){try{let r=await fetch('/api/state',{cache:'no-store'});render(await r.json())}catch(e){}setTimeout(poll,700)}poll();document.querySelector('#summarize').onclick=async()=>{let b=document.querySelector('#summarize'),out=document.querySelector('#summary');b.disabled=true;out.textContent='Generating…';try{let r=await fetch('/api/summarize',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({protocol:document.querySelector('#protocol').value})});let j=await r.json();out.textContent=j.summary||j.error||'Request failed'}catch(e){out.textContent=String(e)}finally{b.disabled=false}};</script></body></html>'''
 
 
@@ -459,7 +551,10 @@ def main():
     parser.add_argument("--udp-port", type=int, default=8081)
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[1] / "output/transcripts/wifi")
     parser.add_argument("--model", type=Path, help="trained YOLO checkpoint (.pt); omit for camera-only preview")
-    parser.add_argument("--model-name", default=os.environ.get("OPENAI_MODEL", "gpt-6.2-sol"))
+    parser.add_argument("--provider", choices=("anthropic", "openai"),
+                        default="anthropic" if os.environ.get("ANTHROPIC_API_KEY", "").strip() else "openai",
+                        help="AI summary provider (defaults to Claude if ANTHROPIC_API_KEY is set)")
+    parser.add_argument("--model-name", help="AI summary model; defaults to the selected provider's model")
     args = parser.parse_args()
     token_file = Path(__file__).resolve().parents[2] / ".keys/wifi-upload-token.txt"
     token_file.parent.mkdir(exist_ok=True)
@@ -470,12 +565,13 @@ def main():
         parser.error("Live preview expects the receiver's 32-character hex token")
     if args.model and not args.model.is_file():
         parser.error(f"CV checkpoint not found: {args.model}")
-    demo = LiveDemo(token, args.output, args.model, args.model_name)
+    demo = LiveDemo(token, args.output, args.model, args.model_name, args.provider)
     server = make_server(args.bind, args.port, args.output, token)
     server.RequestHandlerClass = LiveHandler
     server.demo = demo
     threading.Thread(target=udp_listener, args=(demo, args.bind, args.udp_port), daemon=True).start()
     print(f"Browser UI: http://127.0.0.1:{args.port}/", flush=True)
+    print(f"AI summary provider: {demo.summary_provider} ({demo.model_name})", flush=True)
     print(f"Receiver token for wifi_setup (keep private): {token}", flush=True)
     print("Device receiver: HTTP", args.port, "UDP", args.udp_port, "(keep this process running)", flush=True)
     try:

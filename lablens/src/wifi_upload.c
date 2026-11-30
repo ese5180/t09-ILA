@@ -200,6 +200,57 @@ static int device_id(char device[33])
     return 0;
 }
 
+/* Each AVI request has a bounded body and waits for the laptop's ACK. */
+static int upload_video(const struct upload_config *c, const char *device, const char *name,
+                        struct fs_file_t *file, unsigned total)
+{
+    char buffer[512];
+    for (unsigned offset = 0; offset < total;) {
+        unsigned length = MIN(4096U, total - offset);
+        int sock;
+        int err = open_receiver(c, &sock);
+        if (err) {
+            printk("Wi-Fi: %s connect at %u/%u failed (%d)\n", name, offset, total, err);
+            return err;
+        }
+        /* Bound queued TCP payload separately from the fragment pool, leaving
+         * room for packet copies, protocol headers and other network traffic. */
+        int send_window = sizeof(buffer);
+        if (zsock_setsockopt(sock, SOL_SOCKET, SO_SNDBUF, &send_window, sizeof(send_window))) {
+            err = -errno;
+            zsock_close(sock);
+            printk("Wi-Fi: %s send buffer setup failed (%d)\n", name, err);
+            return err;
+        }
+        int n = snprintf(buffer, sizeof(buffer),
+            "PUT /upload/%s/%s HTTP/1.1\r\nHost: %s:8080\r\nAuthorization: Bearer %s\r\n"
+            "Content-Range: bytes %u-%u/%u\r\nContent-Length: %u\r\nConnection: close\r\n\r\n",
+            device, name, c->host, c->token, offset, offset + length - 1, total, length);
+        err = n < 0 || n >= sizeof(buffer) ? -EOVERFLOW : send_all(sock, buffer, n);
+        if (err) { printk("Wi-Fi: %s header at %u/%u failed (%d)\n", name, offset, total, err); }
+        for (unsigned left = length; left && !err;) {
+            ssize_t got = fs_read(file, buffer, MIN(left, sizeof(buffer)));
+            if (got <= 0) { err = got ? got : -EIO; break; }
+            err = send_all(sock, buffer, got);
+            if (err) { printk("Wi-Fi: %s body at %u/%u failed (%d)\n", name, offset + length - left, total, err); }
+            left -= got;
+            k_sleep(K_MSEC(2));
+        }
+        if (!err) {
+            struct zsock_timeval timeout = {.tv_sec = 60};
+            zsock_setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+            int status = read_status(sock);
+            int expected = offset + length == total ? 201 : 200;
+            err = status == expected ? 0 : status < 0 ? status : -EPROTO;
+            if (err) { printk("Wi-Fi: %s ACK at %u/%u returned %d (expected %d)\n", name, offset, total, status, expected); }
+        }
+        zsock_close(sock);
+        if (err) { return err; }
+        offset += length;
+    }
+    return 0;
+}
+
 int wifi_upload_file(const char *path)
 {
     struct upload_config c;
@@ -221,6 +272,11 @@ int wifi_upload_file(const char *path)
     fs_file_t_init(&file);
     err = fs_open(&file, path, FS_O_READ);
     if (err) { return err; }
+    if (video) {
+        err = upload_video(&c, device, name, &file, info.size);
+        fs_close(&file);
+        return err;
+    }
     int sock;
     err = open_receiver(&c, &sock);
     if (err) { fs_close(&file); return err; }

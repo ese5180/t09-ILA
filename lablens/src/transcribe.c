@@ -14,13 +14,16 @@
 #include <zephyr/multi_heap/shared_multi_heap.h>
 #include <zephyr/sys/crc.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/byteorder.h>
 #include "tinyasr.h"
 #include "tasr_nemo.h"
 #include "tasr_seg.h"
 #include "transcript_store.h"
 #include "camera.h"
 
-#define FRAME_BYTES 640
+#define MIC_RATE CONFIG_LABLENS_MIC_SAMPLE_RATE
+#define FRAME_BYTES (MIC_RATE / 50 * sizeof(int16_t)) /* 20 ms at either rate */
+#define OIDO_RATE 16000
 #define MODEL_BYTES 5931424
 #define MODEL_CRC 0x02e97df9u
 /* Internal-RAM heap for Oido's small hot buffers; larger requests fall back to PSRAM.
@@ -49,6 +52,8 @@ static int cmd_oido_status(const struct shell *sh, size_t argc, char **argv)
                 (long)atomic_get(&audio_frames),
                 IS_ENABLED(CONFIG_LABLENS_EDGE_PROCESSING) ? "record then transcribe" : "raw audio");
     shell_print(sh, "Allocated=%u; failed request=%u", (unsigned)allocated_bytes, (unsigned)failed_bytes);
+    shell_print(sh, "Microphone: %d Hz PCM, %d Hz PDM clock (%s)", MIC_RATE, MIC_RATE * 64,
+                IS_ENABLED(CONFIG_LABLENS_MIC_LOW_POWER) ? "low power" : "normal");
     return 0;
 }
 SHELL_CMD_ARG_REGISTER(oido_status, NULL, "Show transcription state and captured frames",
@@ -294,7 +299,7 @@ static void capture(void *a, void *b, void *c)
     struct i2s_config cfg = {
         .word_size = 16, .channels = 1, .format = I2S_FMT_DATA_FORMAT_I2S,
         .options = I2S_OPT_BIT_CLK_CONTROLLER | I2S_OPT_FRAME_CLK_CONTROLLER,
-        .frame_clk_freq = 16000, .mem_slab = &mic_slab,
+        .frame_clk_freq = MIC_RATE, .mem_slab = &mic_slab,
         .block_size = FRAME_BYTES, .timeout = 1000,
     };
     int err = device_is_ready(mic) ? i2s_configure(mic, I2S_DIR_RX, &cfg) : -ENODEV;
@@ -302,7 +307,7 @@ static void capture(void *a, void *b, void *c)
         err = i2s_trigger(mic, I2S_DIR_RX, I2S_TRIGGER_START);
     }
     if (led_ready) { gpio_pin_set_dt(&record_led, !err); }
-    if (!err) { printk("Microphone: recording started\n"); }
+    if (!err) { printk("Microphone: recording started (%d Hz PCM, %d Hz PDM clock)\n", MIC_RATE, MIC_RATE * 64); }
     capture_offset_ms = transcript_elapsed_ms();
     int32_t dc = 0;
     while (!err && atomic_get(&recording) && !atomic_get(&capture_failed)) {
@@ -359,8 +364,16 @@ static int infer_wav(struct fs_file_t *input)
     if (err) { return err; }
     off_t length = fs_tell(input);
     if (length < 44) { return -EINVAL; }
+    uint8_t header[44];
+    err = fs_seek(input, 0, FS_SEEK_SET);
+    if (err) { return err; }
+    ssize_t hdr_bytes = fs_read(input, header, sizeof(header));
+    if (hdr_bytes != sizeof(header)) { return hdr_bytes < 0 ? hdr_bytes : -EINVAL; }
+    uint32_t rate = sys_get_le32(header + 24);
+    if (rate != 8000 && rate != OIDO_RATE) { return -EINVAL; }
+    const unsigned bytes_per_second = rate * sizeof(int16_t);
     /* A warmup-only recording produces an empty, completed transcript. */
-    if (length <= 44 + 32000) { return 0; }
+    if (length <= 44 + bytes_per_second) { return 0; }
     atomic_set(&oido_state, 3);
     printk("Oido: loading v2B from microSD\n");
     uint8_t *blob = load_model();
@@ -382,17 +395,25 @@ static int infer_wav(struct fs_file_t *input)
     tasr_seg_t seg;
     tasr_seg_init(&seg, utterance, 16000 * 5);
     /* WAV retains warmup audio; skip its first second for recognition. */
-    err = fs_seek(input, 44 + 32000, FS_SEEK_SET);
+    err = fs_seek(input, 44 + bytes_per_second, FS_SEEK_SET);
     if (err) { return err; }
-    uint64_t processed_samples = 16000;
+    uint64_t processed_samples = OIDO_RATE;
     int16_t pcm[320];
     char text[2048];
     while (true) {
-        ssize_t bytes = fs_read(input, pcm, sizeof(pcm));
+        ssize_t bytes = fs_read(input, pcm, rate / 50 * sizeof(int16_t));
         if (bytes < 0) { return bytes; }
         if (!bytes) { break; }
         if (bytes % sizeof(int16_t)) { return -EINVAL; }
         int count = bytes / sizeof(int16_t);
+        /* Oido expects 16 kHz. Expand 8 kHz PCM in place, after capture, so
+         * recording retains the lower clock and half the SD data rate. */
+        if (rate == 8000) {
+            for (int i = count - 1; i >= 0; i--) {
+                pcm[i * 2] = pcm[i * 2 + 1] = pcm[i];
+            }
+            count *= 2;
+        }
         processed_samples += count;
         int complete = tasr_seg_feed(&seg, pcm, count);
         if (!complete) { continue; }

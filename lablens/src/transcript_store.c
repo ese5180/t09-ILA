@@ -208,15 +208,17 @@ int transcript_end(const char *result)
     return err;
 }
 
-/* Raw-audio sessions: a 16 kHz mono 16-bit WAV. The header sizes are zero until
+/* Raw-audio sessions: a 16-bit mono WAV at the configured microphone rate. The header sizes are zero until
  * audio_end() patches them, so an interrupted recording is never uploaded. */
 static void wav_header(uint8_t h[44], uint32_t data_bytes)
 {
     static const uint8_t base[44] = {
         'R','I','F','F', 0,0,0,0, 'W','A','V','E', 'f','m','t',' ', 16,0,0,0, 1,0, 1,0,
-        0x80,0x3e,0,0, 0x00,0x7d,0,0, 2,0, 16,0, 'd','a','t','a', 0,0,0,0,
+        0,0,0,0, 0,0,0,0, 2,0, 16,0, 'd','a','t','a', 0,0,0,0,
     };
     memcpy(h, base, 44);
+    sys_put_le32(CONFIG_LABLENS_MIC_SAMPLE_RATE, h + 24);
+    sys_put_le32(CONFIG_LABLENS_MIC_SAMPLE_RATE * 2, h + 28);
     if (data_bytes) { sys_put_le32(data_bytes + 36, h + 4); sys_put_le32(data_bytes, h + 40); }
 }
 static uint32_t audio_bytes, unsynced_bytes;
@@ -252,7 +254,7 @@ int audio_write(const void *data, size_t size)
         audio_bytes += size;
         unsynced_bytes += size;
         /* Flush about every five seconds so a crash loses little audio. */
-        if (unsynced_bytes >= 160000) { err = fs_sync(&session); unsynced_bytes = 0; }
+        if (unsynced_bytes >= CONFIG_LABLENS_MIC_SAMPLE_RATE * 2 * 5) { err = fs_sync(&session); unsynced_bytes = 0; }
     }
     if (err) { write_error = err; }
     k_mutex_unlock(&storage_lock);
@@ -391,6 +393,7 @@ SHELL_CMD_ARG_REGISTER(sd_clear_sessions, NULL, "Permanently delete sessions: sd
 /* A small .OK receipt records acknowledged uploads across resets. SD text stays intact. */
 static int upload_pending_pass(bool text_only)
 {
+    int first_error = 0;
     struct fs_dir_t dir;
     struct fs_dirent entry, receipt_info;
     fs_dir_t_init(&dir);
@@ -429,7 +432,12 @@ static int upload_pending_pass(bool text_only)
             if (!strstr(tail, "\nEND: ok\n") && !strstr(tail, "\nEND: capture_error\n")) { continue; }
         }
         err = wifi_upload_file(path);
-        if (err) { printk("Wi-Fi upload pending: %s (%d); SD copy retained\n", path, err); break; }
+        if (err) {
+            if (!first_error) { first_error = err; }
+            printk("Wi-Fi upload pending: %s (%d); SD copy retained\n", path, err);
+            if (err == -ENOTCONN && video) { continue; }
+            break;
+        }
         fs_file_t_init(&file);
         err = fs_open(&file, receipt, FS_O_CREATE | FS_O_WRITE);
         if (!err) { err = fs_close(&file); }
@@ -437,7 +445,7 @@ static int upload_pending_pass(bool text_only)
         printk("Wi-Fi uploaded: %s\n", path);
     }
     fs_closedir(&dir);
-    return err;
+    return err ? err : first_error;
 }
 static int upload_pending(void)
 {

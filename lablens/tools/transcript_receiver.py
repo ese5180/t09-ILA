@@ -10,6 +10,8 @@ import re
 import secrets
 import struct
 import tempfile
+import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 1024 * 1024
@@ -59,6 +61,8 @@ class Receiver(BaseHTTPRequestHandler):
             self.reply(413, {"error": f"Expected 1 to {limit} bytes with Content-Length"})
             return
         self.connection.settimeout(15)
+        if kind == "AVI" and self.headers.get("Content-Range"):
+            return self.save_video_chunk(match.group(1), match.group(2), size)
         if kind != "TXT":
             self.save_binary(match.group(1), match.group(2), size, kind)
             return
@@ -96,6 +100,50 @@ class Receiver(BaseHTTPRequestHandler):
                 self.reply(500, {"error": "Upload was not acknowledged; retry later"})
             except OSError:
                 pass
+
+    chunk_lock = threading.Lock()
+
+    def record_video_progress(self, device, stem, received, total, state, filename=None):
+        with self.server.video_progress_lock:
+            self.server.video_progress[(device, stem)] = {
+                "device": device, "session": stem, "received": received, "total": total,
+                "state": state, "filename": filename, "updated": time.monotonic(),
+            }
+
+    def save_video_chunk(self, device, stem, size):
+        """Acknowledge small pieces so the MCU can release its TCP buffers."""
+        bounds = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", self.headers["Content-Range"])
+        if not bounds:
+            return self.reply(400, {"error": "Invalid range"})
+        start, end, total = map(int, bounds.groups())
+        if not (size <= 4096 and end - start + 1 == size and start <= end < total <= MAX_VIDEO_BYTES):
+            return self.reply(400, {"error": "Invalid chunk size"})
+        directory = self.server.output / device
+        directory.mkdir(parents=True, exist_ok=True)
+        partial = directory / (stem + ".avi.part")
+        body = self.rfile.read(size)
+        if len(body) != size:
+            return self.reply(400, {"error": "Incomplete chunk"})
+        with self.chunk_lock:
+            if start and (not partial.exists() or partial.stat().st_size != start):
+                return self.reply(409, {"error": "Restart upload"})
+            with partial.open("ab" if start else "wb") as stream:
+                stream.write(body)
+            received = end + 1
+            if end + 1 < total:
+                self.record_video_progress(device, stem, received, total, "receiving")
+                return self.reply(200, {"received": end + 1})
+            # Reuse the complete-file validator, hash, index and atomic publication.
+            self.record_video_progress(device, stem, received, total, "finalizing")
+            original = self.rfile
+            try:
+                with partial.open("rb") as self.rfile:
+                    filename = self.save_binary(device, stem, total, "AVI")
+                self.record_video_progress(device, stem, received, total,
+                                           "complete" if filename else "failed", filename)
+            finally:
+                self.rfile = original
+                partial.unlink(missing_ok=True)
 
     def save_binary(self, device, stem, size, kind):
         """Stream a WAV or AVI to disk without holding it in memory; publish only if complete."""
@@ -136,6 +184,7 @@ class Receiver(BaseHTTPRequestHandler):
             temporary = None
             self.reply(201, {"saved": destination.name, "sha256": sha})
             print(f"Saved {destination}", flush=True)
+            return destination.name
         except (OSError, TimeoutError) as exc:
             self.log_error("%s upload failed: %s", kind, exc)
             try:
@@ -200,6 +249,8 @@ def add_avi_index(path):
 def make_server(host, port, output, token):
     server = ThreadingHTTPServer((host, port), Receiver)
     server.output, server.token = Path(output), token
+    server.video_progress = {}
+    server.video_progress_lock = threading.Lock()
     return server
 
 
