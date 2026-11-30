@@ -17,7 +17,6 @@
 #include "tasr_nemo.h"
 #include "tasr_seg.h"
 #include "transcript_store.h"
-#include "session_signal.h"
 
 #define FRAME_BYTES 640
 #define MODEL_BYTES 5931424
@@ -30,9 +29,6 @@ static struct k_thread capture_thread, inference_thread;
 static struct k_msgq audio;
 static atomic_t capture_failed, recording, capture_done;
 K_SEM_DEFINE(session_start, 0, 1);
-/* Signaled alongside session_start so vision.c can start the camera on the same
- * button press without a second GPIO interrupt handler on this pin. */
-K_SEM_DEFINE(vision_session_start, 0, 1);
 K_MUTEX_DEFINE(session_control);
 static atomic_t oido_state, audio_frames;
 static size_t allocated_bytes, failed_bytes;
@@ -64,7 +60,6 @@ static int cmd_oido_start(const struct shell *sh, size_t argc, char **argv)
     }
     atomic_set(&recording, 1);
     k_sem_give(&session_start);
-    k_sem_give(&vision_session_start);
     k_mutex_unlock(&session_control);
     return 0;
 }
@@ -104,7 +99,6 @@ static void button_debounced(struct k_work *work)
             atomic_set(&recording, 1);
             printk("Button: START requested\n");
             k_sem_give(&session_start);
-            k_sem_give(&vision_session_start);
         } else {
             printk("Button: not ready (%s)\n", states[atomic_get(&oido_state)]);
         }
@@ -516,14 +510,4 @@ void lablens_transcribe_start(void)
     session_gpio_init();
     k_thread_create(&inference_thread, inference_stack, K_THREAD_STACK_SIZEOF(inference_stack),
                     transcribe, NULL, NULL, NULL, 10, K_FP_REGS, K_NO_WAIT);
-}
-
-void lablens_session_wait_start(void)
-{
-    k_sem_take(&vision_session_start, K_FOREVER);
-}
-
-bool lablens_session_recording(void)
-{
-    return atomic_get(&recording);
 }

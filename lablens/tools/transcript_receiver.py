@@ -43,7 +43,7 @@ class Receiver(BaseHTTPRequestHandler):
         if not self.authorized():
             self.reply(401, {"error": "Invalid upload token"})
             return
-        match = re.fullmatch(r"/upload/([0-9a-f]{2,32})/([SV][0-9]{7})\.(TXT|WAV|VSN)", self.path)
+        match = re.fullmatch(r"/upload/([0-9a-f]{2,32})/(S[0-9]{7})\.(TXT|WAV)", self.path)
         if not match:
             self.reply(400, {"error": "Invalid device or filename"})
             return
@@ -66,11 +66,11 @@ class Receiver(BaseHTTPRequestHandler):
             if len(body) != size or not text.endswith(("\nEND: ok\n", "\nEND: capture_error\n")):
                 self.reply(400, {"error": "Incomplete session"})
                 return
-            device, name = match.group(1), match.group(2) + "." + match.group(3)
+            device, name = match.group(1), match.group(2) + ".TXT"
             directory = self.server.output / device
             directory.mkdir(parents=True, exist_ok=True)
             digest = hashlib.sha256(body).hexdigest()
-            destination = directory / f"{Path(name).stem}-{digest[:16]}{Path(name).suffix.lower()}"
+            destination = directory / f"{Path(name).stem}-{digest[:16]}.txt"
             # Identical retries are idempotent; reused MCU filenames cannot overwrite other text.
             if not destination.exists():
                 temporary = None

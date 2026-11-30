@@ -7,7 +7,6 @@ target_sources(app PRIVATE src/main.c src/device_info.c src/power_metrics.c)
 zephyr_include_directories(config)
 
 target_sources(app PRIVATE src/transcribe.c src/transcript_store.c src/wifi_upload.c drivers/i2s_lablens_pdm.c
-  src/vision.c src/vision_store.c
   vendor/oido/tasr_nemo.c vendor/oido/kernels.c
   vendor/oido/tinyasr_lm.c vendor/oido/tasr_seg.c
   ${ZEPHYR_HAL_ESPRESSIF_MODULE_DIR}/components/esp_hal_i2s/i2s_hal.c
