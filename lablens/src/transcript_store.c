@@ -359,3 +359,13 @@ static int cmd_sd_upload(const struct shell *sh, size_t argc, char **argv)
     return err;
 }
 SHELL_CMD_ARG_REGISTER(sd_upload_pending, NULL, "Retry completed sessions (text or audio) not yet acknowledged", cmd_sd_upload, 1, 0);
+
+void lablens_sd_lock(void)
+{
+    k_mutex_lock(&storage_lock, K_FOREVER);
+}
+
+void lablens_sd_unlock(void)
+{
+    k_mutex_unlock(&storage_lock);
+}

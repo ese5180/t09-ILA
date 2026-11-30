@@ -76,6 +76,7 @@ static struct bt_conn_auth_cb auth_cb = {
 };
 
 void lablens_transcribe_start(void);
+void lablens_vision_start(void);
 
 int main(void)
 {
@@ -83,6 +84,7 @@ int main(void)
 
  /* Local recording controls run even if Bluetooth initialization fails. */
  lablens_transcribe_start();
+ lablens_vision_start();
  err = bt_conn_auth_cb_register(&auth_cb);
  if (err) {
   printk("Authentication callback failed: %d\n", err);

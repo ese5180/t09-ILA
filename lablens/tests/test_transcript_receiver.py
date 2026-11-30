@@ -43,6 +43,15 @@ class ReceiverTests(unittest.TestCase):
         self.assertEqual(len(files), 1)
         self.assertEqual(files[0].read_bytes(), body)
 
+    def test_vision_upload_and_retry(self):
+        body = b"[0.000 - 1.200 s] hand movement (confidence 0.62)\nEND: ok\n"
+        path = "/upload/1234abcd/V0000001.VSN"
+        self.assertEqual(self.put(body, path=path), 201)
+        self.assertEqual(self.put(body, path=path), 201)
+        files = list(self.root.rglob("*.vsn"))
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0].read_bytes(), body)
+
     def test_reused_name_preserves_both_sessions(self):
         self.assertEqual(self.put(b"first\nEND: ok\n"), 201)
         self.assertEqual(self.put(b"second\nEND: ok\n"), 201)
