@@ -14,10 +14,16 @@ too.
 
 **A note on branches, since this matters for actually running these
 commands:** this repo's history has forked in a way that no single checkout
-has everything. `main`/`feature/camera` have `lablens/` but no
+has everything. `main`/`feature/computer-vision` have `lablens/` but no
 `wireless-demo/`. `ota-mgmt` (an older branch that split off before
 `lablens/` existed) has `wireless-demo/` but no `lablens/` at all. Each
 section below says which branch to be on.
+
+**`feature/computer-vision` is the source of truth for the CV/camera work
+(per Amy) — use that name specifically, not `feature/camera`.** As of this
+writing both names point to the same commit (`cad4811`, "handoff pdf"), so
+nothing below is wrong either way, but `feature/camera` may drift or get
+deleted; always check out `feature/computer-vision` going forward.
 
 ---
 
@@ -63,13 +69,13 @@ path for the demos in §1, §2, and §4.
 
 ## 0. One-time setup
 
-*(Requires `lablens/` — check out `main` or `feature/camera`.)*
+*(Requires `lablens/` — check out `main` or `feature/computer-vision`.)*
 
 ### 0.1 Build and flash
 
 Several build directories exist in the repo's history, one per feature
 milestone. For any demo past Nov 2026, build the full-featured version
-(audio + camera + Wi-Fi), currently on `feature/camera`:
+(audio + camera + Wi-Fi), currently on `feature/computer-vision`:
 
 ```powershell
 $env:ZEPHYR_BASE = "$HOME/zephyrproject/zephyr"
@@ -307,7 +313,7 @@ commit.
 
 ### 1.3 Separately, lablens/ also demonstrates wireless comms
 
-*(Requires `lablens/` on `main`/`feature/camera` — different branch than
+*(Requires `lablens/` on `main`/`feature/computer-vision` — different branch than
 §1.1/§1.2 above.)* Not the same artifact as the checkoff above, but worth
 showing too since it's the actual product behavior: `wifi_test` on the full
 `lablens/` build (§0.4) — all four steps OK — plus a real
@@ -460,7 +466,7 @@ note above) and check the same processing log.
 
 ### 2.6 Also demonstrable in `lablens/` itself (not the recorded checkoff evidence, but real)
 
-*(Requires `lablens/` on `main`/`feature/camera`.)*
+*(Requires `lablens/` on `main`/`feature/computer-vision`.)*
 
 | Manual requirement | How the full `lablens/` build also provides it |
 |---|---|
@@ -577,7 +583,7 @@ hide.
 
 ## 4. MVP Demo & Demo Day — Manual §3.11 / §3.12
 
-*(Requires `lablens/` on `main`/`feature/camera`.)*
+*(Requires `lablens/` on `main`/`feature/computer-vision`.)*
 
 **Required (§3.11, "a compilation of all the work you've done so far"):**
 ≥2 devices showing full functionality; transmitting key data to a cloud
