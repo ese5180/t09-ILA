@@ -743,6 +743,5 @@ just because code exists:
   `lablens/` has the matching Kconfig flags but no recorded hardware pass
   of its own for FOTA/Memfault — don't conflate the two when explaining
   this to the teaching team.
-- **§3 (Closing the Loop) was being restored as of this writing** (Lori
-  removed and is re-adding the closed-loop sandbox work) — confirm it's
+- **§3 (Closing the Loop) was being restored as of this writing**  — confirm it's
   actually finished, with real Saleae/PPK2 captures, before the MVP demo.
