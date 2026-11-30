@@ -1,7 +1,7 @@
 LabLens signed BLE firmware
 ==========================
 
-Build on feature/microphone with the installed Zephyr workspace and Memfault SDK.
+Build the current LabLens source with the installed Zephyr workspace and Memfault SDK.
 Run these commands from the repository root in PowerShell::
 
     $env:ZEPHYR_BASE = "$HOME/zephyrproject/zephyr"
@@ -17,6 +17,10 @@ A fresh device can use a newly generated key with the upstream imgtool command::
     python "$env:ZEPHYR_BASE/../bootloader/mcuboot/scripts/imgtool.py" keygen -k lablens/.keys/lablens-signing.pem -t ecdsa-p256
 
 Create .keys first if needed. Preserve the existing key for installed devices.
+
+For the current Mac workflow, follow `DEMO.md <../DEMO.md>`_. Firmware builds,
+trained CV weights, recordings and private keys are local artifacts; a Git
+checkout alone does not contain all of them.
 
 Configuration
 -------------
@@ -210,7 +214,25 @@ Amy's two signed comparison builds are exported to these separate directories::
     lablens/output/firmware/mic-low-power/2.3.1+0.signed.bin
 
 The low-power build uses ``lablens/config/mic-low-power.conf`` as an extra
-Kconfig fragment. Flash the application-only domain from the repository root
+Kconfig fragment. To reproduce both signed images from a new checkout on Amy's
+Mac, activate the Zephyr environment and build into distinct directories::
+
+    source ~/zephyrproject/.venv/bin/activate
+    export ZEPHYR_BASE=~/zephyrproject/zephyr
+    west build --sysbuild -b xiao_esp32s3/esp32s3/procpu/sense -d build/lablens-mic-normal lablens -- -DLABLENS_SIGNING_KEY="$PWD/lablens/.keys/amy-signing.pem"
+    west build --sysbuild -b xiao_esp32s3/esp32s3/procpu/sense -d build/lablens-mic-low-power lablens -- -DLABLENS_SIGNING_KEY="$PWD/lablens/.keys/amy-signing.pem" -Dlablens_EXTRA_CONF_FILE="$PWD/lablens/config/mic-low-power.conf"
+
+Use the existing signing key corresponding to your board's MCUboot, substituting
+its private path if different. Do not generate a replacement key for a board
+already provisioned with a different one. Each build contains its own
+``lablens/zephyr/zephyr.signed.bin`` under the selected build directory; use those
+distinct files rather than a shared default export directory that may overwrite
+an equal-version image. Both comparison images have the same version
+``2.3.1+0``; the separate directory names identify the mode. Both built and
+passed signature verification on November 30, 2026. Only the microphone flag
+and derived sample rate differ in the resulting application configurations.
+
+Flash the application-only domain from the repository root
 with the correct serial device, one image at a time::
 
     west flash -d build/lablens-mic-normal --domain lablens --no-rebuild --esp-device /dev/cu.usbmodem1101 --reset-type watchdog-reset
@@ -368,7 +390,8 @@ HTTP with a token, intended for your trusted hotspot, not an Internet service.
 
 Install lablens/images/2.2.0+0.signed.bin and confirm it. In Serial Monitor::
 
-    FIND CMD IN .env
+    wifi_setup "YOUR_HOTSPOT_SSID" "YOUR_HOTSPOT_PASSWORD" PC_HOTSPOT_IP RECEIVER_TOKEN
+    wifi_test
 
 These settings persist on the MCU; they are not compiled into source. The shell
 command contains your hotspot password; don't share its screenshot or logs.
@@ -388,10 +411,9 @@ do not duplicate the same text and reused SD filenames do not overwrite older
 sessions. A deleted PC file is not automatically re-uploaded if its SD receipt
 still exists. Clearing SD sessions also removes their receipt files.
 
-While the MCU finishes upload attempts it cannot
-start another session; oido_status reports uploading. Wi-Fi uploads use bounded
-buffers and the audio queue is reduced from eight to four seconds to free PSRAM.
-Concurrent Wi-Fi/capture throughput and available heap require physical validation.
+While the MCU finishes post-session upload attempts it cannot start another
+session; oido_status reports uploading. Wi-Fi uploads use bounded buffers and
+the audio queue is reduced from eight to four seconds to free PSRAM.
 The receiver accepts completed UTF-8 sessions up to 1 MiB; larger files stay on SD.
 
 Build and flash the Wi-Fi variant::
@@ -415,10 +437,13 @@ starve serial input; pasted commands previously lost characters.
 Raw audio instead of edge transcription
 ---------------------------------------
 ``CONFIG_LABLENS_EDGE_PROCESSING`` in prj.conf selects the session mode
-(default ``y``). With ``y``, Oido transcribes on the device and sessions are
-``S*.TXT``. With ``n``, the model is not loaded; ``oido_start``/``oido_stop`` and
-the button record 16 kHz 16-bit mono audio to ``/SD:/SESSIONS/S*.WAV`` (about
-1.9 MB per minute). The WAV header sizes are written at stop, so only cleanly
+(set to ``y`` in the current prj.conf). With ``y``, WAV audio is retained on SD,
+Oido transcribes on the device after recording, and TXT and AVI upload. With
+``n``, the model is not loaded; ``oido_start``/``oido_stop`` and the button
+record 16-bit mono audio to ``/SD:/SESSIONS/S*.WAV`` and upload the WAV. The
+normal microphone rate is 16 kHz (about 1.92 MB per minute); the low-power
+configuration records 8 kHz (about 0.96 MB per minute). The WAV header sizes
+are written at stop, so only cleanly
 closed recordings upload. Both kinds share numbering, receipts, ``sd_upload_pending``
 and ``sd_clear_sessions``. The receiver streams WAVs up to 512 MiB to
 ``output/transcripts/wifi/<device-id>/S*-<hash>.wav``. Rebuild after changing the
@@ -437,6 +462,36 @@ is never uploaded. After the session, the transcript (or WAV) and the AVI upload
 like other sessions; the video's receipt is ``S*.VOK``. The receiver validates the
 AVI, appends the ``idx1`` index players use for seeking, and saves
 ``output/transcripts/wifi/<device-id>/S*-<hash>.avi``.
+
+Video upload reliability and test observations (November 30, 2026)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+AVI uploads now use 4 KiB HTTP Content-Range requests and acknowledge each
+chunk separately. The firmware sends each body in 512-byte pieces and limits
+the video socket's queued TCP payload to 512 bytes. The TX pool has 24
+128-byte fragments and 10 packet slots; the firmware retains four network
+contexts. The receiver stages incomplete chunks in ``S*.avi.part`` and only
+publishes a playable AVI after header/frame validation and indexing. The
+dashboard's Recording history shows progress in received/total bytes. It
+adds a download link after completion, and shows waiting after 15 seconds of
+no new chunks. Progress is in memory and disappears when the receiver restarts.
+
+The Nov. 30 physical test confirmed nine nonzero-size AVI files on SD that
+persisted after reconnection. Three videos were uploaded successfully after
+the networking changes. Observed transfer rate was around 7 KiB/s; a 1.4 MiB
+recording can take several minutes. A later transfer failed at 507904 of
+1443684 bytes with -2 during connection establishment. Exhaustion of the
+four Zephyr network contexts is a possible cause; it has not been confirmed.
+These observations establish partial success, not reliable fleet throughput.
+
+TXT uploads run before video uploads. A successful TXT upload is acknowledged
+by ``.OK`` and a successful AVI upload by ``.VOK``. Both SD originals remain.
+The firmware skips acknowledged files and retries pending completed sessions
+at the next session end, or on ``sd_upload_pending`` when idle. A retry of an
+interrupted AVI starts from the beginning: automatic reconnect/resume has not
+yet been implemented. Use the troubleshooting table in `DEMO.md <../DEMO.md>`_
+for the observed error codes and recovery steps. Do not delete SD originals
+to resolve an upload problem.
 
 Laptop-side CV prototype
 ------------------------
@@ -592,10 +647,10 @@ the laptop firewall if prompted. A stopped recording sends a best-effort UDP
 stop marker; missed preview packets do not affect the AVI or transcript upload.
 
 Memory: three 115 KB frame buffers (about 0.35 MB) are allocated from PSRAM at the
-first session, after Oido has loaded. If they don't fit, the board prints
+first session, before deferred Oido transcription. If they don't fit, the board prints
 ``Camera: insufficient PSRAM ...`` and sessions continue without video; the same
 happens if the camera does not respond. Upstream's ESP32 camera interface sizes
 buffers from its own format, so the firmware gives it a 240x240 RGB565 size and
 sets only the sensor to JPEG; each frame ends at VSYNC and is trimmed at its JPEG
-end marker. Frame rate with Oido running, SD write load and upload time over the
-hotspot require testing on the board.
+end marker. Camera frame rate, capture-time SD write load, sustained upload
+throughput and low-power audio quality require further on-board testing.

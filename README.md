@@ -233,15 +233,24 @@ The API key is only needed for **Generate AI summary**. Recording, uploading, an
 
 The key is exported only in the current terminal session; repeat the setup in a new terminal. Never commit the key or paste it into the ESP32 shell. There is no firmware rebuild or flash required. Claude API billing is separate from the Claude chat subscription. To use OpenAI instead, export `OPENAI_API_KEY` and launch with `--provider openai`.
 
+## Demo and hardware testing quick reference
+
+- [DEMO.md](DEMO.md): Mac setup, hotspot connection, recording, live CV, AI summaries, upload progress and SD recovery.
+- [Firmware README](lablens/README.rst): firmware builds, signed images, microphone power comparison, and Memfault checkoffs.
+- Normal microphone: `CONFIG_LABLENS_MIC_LOW_POWER=n` (16 kHz PCM, 1.024 MHz PDM clock). Low-power microphone: `CONFIG_LABLENS_MIC_LOW_POWER=y` (8 kHz PCM, 512 kHz clock). Both comparison images were built and signature-verified; the physical power savings still need measurement.
+- Video is recorded to the SD card before uploading. A successful transcript upload does not guarantee a successful AVI upload. Check `sd_ls /SD:/SESSIONS` or the recording history, and retry pending files with `sd_upload_pending` after processing finishes. Large videos may take minutes.
+
+### Before pushing changes
+
+Keep local credentials, signing keys, trained weights, generated firmware, and recorded sessions out of Git. On a new checkout, obtain the required model/weights and the correct board signing key separately. In particular, the root `.keys/` folder can contain the private Wi-Fi upload token. Stage tracked modifications with `git add -u` and explicitly add only intended new source/configuration files; review `git status` before committing.
+
 ## Firmware build and management
 
 The maintained signed BLE/MCUboot and Memfault application is in [lablens](lablens/README.rst). That README contains direct west build/flash commands, configuration scopes and validation steps.
 
-Build commands:
-$env:ZEPHYR_BASE = "$HOME/zephyrproject/zephyr"                                              
-$env:PATH = "$HOME/zephyrproject/.venv/Scripts;$env:PATH"
-west build --sysbuild -b xiao_esp32s3/esp32s3/procpu/sense -d build/lablens-wifi lablens
-west flash -d build/lablens-wifi --domain lablens --no-rebuild --esp-device COM21 --reset-type watchdog-reset
+For Windows build instructions, see the opening section of the firmware README. For Mac builds and flashing the two microphone variants, see the [demo guide](DEMO.md#6-microphone-power-comparison).
 
 ## Images Version Control
-v2.2.1: LABLENS_EDGE_PROCESSING=n, test that recording and transcription works and transcript is immediately sent via wifi to server.
+v2.2.1: `LABLENS_EDGE_PROCESSING=n` records raw audio for laptop processing.
+
+v2.3.1+0: Deferred edge transcription, camera recording and live preview, authenticated chunked AVI uploads, history progress, optional Claude/OpenAI summary, and normal/low-power microphone variants. The microphone variants share the firmware version; use the separately named build directories to avoid mixing them up.
