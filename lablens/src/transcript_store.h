@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 int transcript_begin(void);
-int transcript_from_audio(const char *wav_path);
+int transcript_from_audio(const char *wav_path, uint64_t video_start_offset_ms);
 void session_stop_clock(void);
 void session_set_processing(bool busy);
 int transcript_line(const char *text);

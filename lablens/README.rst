@@ -401,6 +401,105 @@ like other sessions; the video's receipt is ``S*.VOK``. The receiver validates t
 AVI, appends the ``idx1`` index players use for seeking, and saves
 ``output/transcripts/wifi/<device-id>/S*-<hash>.avi``.
 
+Laptop-side CV prototype
+------------------------
+The firmware currently records video; it does not run a trained CV model. For a
+first object-and-motion prototype, fine-tune a small Ultralytics YOLO detector
+on ChemEq25, then analyze completed AVIs on the computer. This follows the same
+capture-first, inference-afterward pattern as Oido, without loading another model
+onto the ESP32 or requiring a CV model file on the microSD card.
+
+Dataset source and scope
+~~~~~~~~~~~~~~~~~~~~~~~~
+ChemEq25 is a research dataset published on Figshare, not data collected by the
+LabLens team. Its 4,599 annotated images were collected at three locations in
+Bangladesh: Bangladesh Atomic Energy Chemical Lab, the Biochemical Laboratory
+of United International University, and the Chemistry Laboratory of Dhaka
+Imperial College. The images cover 25 chemistry-apparatus classes and include
+bounding-box annotations. The copy used here is the YOLO-format
+``ChemistryLabApparatus-25`` dataset, version 9, exported through Roboflow; the
+downloader fetches its archive from the Figshare article. It is distributed
+under the Creative Commons Attribution 4.0 (CC BY 4.0) license, so external
+reuse should credit the dataset authors and source.
+
+Sources and attribution:
+
+* Dataset: https://doi.org/10.6084/m9.figshare.29110433.v3
+* Dataset paper: https://doi.org/10.1038/s41597-025-05952-3
+* YOLO export/version 9: https://universe.roboflow.com/dip-project-cktfe/chemistrylabapparatus-25
+
+The 25 labels are Beaker, Buchner_Funnel, Burette_Stands, Calorimeter,
+Conical_Flask, Funnel, Glass_Rod, Measuring_Cylinder,
+Mechanical_Balance_Scale, Nessler_Reagent_Bottle, Pipette,
+Porcelain_Mortar Pestle, Precision_Weight_Scale, Reagent_Bottle,
+Round_Bottom_Flask_Borosilicate_Glass_1_Neck,
+Round_Bottom_Flask_Borosilicate_Glass_2_Neck,
+Round_Bottom_Flask_Borosilicate_Glass_3_Neck, Separating_Funnel,
+Spirit_Lamp, TestTube_Holder, Test_Tube, Volumetric_Flask, Volumetric_Pipet,
+Wash_Bottle, and Weighing_Bottle.
+
+This dataset gives us an initial equipment detector, not a LabLens action
+recognizer. It has no LabLens-specific hand, pickup, pipetting, or protocol-step
+labels, and its images may not match our bench, lighting, objects, or XIAO camera
+view. Treat test results on our setup as a domain-transfer check; collecting and
+annotating images from the actual setup will likely be needed to improve it.
+
+Install the optional computer-side packages and download/unpack the dataset::
+
+    python -m pip install ultralytics opencv-python
+    python lablens/tools/download_chemeq25.py
+
+The Figshare download is a RAR archive; on macOS the downloader uses the built-in
+``bsdtar`` utility to extract it. It prints the location of ``data.yaml``. Then
+fine-tune the nano checkpoint. CPU is the safe default; Apple Silicon users can
+try ``--device mps`` if their PyTorch install supports it::
+
+    python lablens/tools/train_cv_model.py --data path/to/chemeq25/data.yaml
+
+The best weights are written under ``lablens/output/cv/training/chemeq25-yolo11n/weights/best.pt``.
+To preview detections and track IDs from the laptop's default webcam in real time::
+
+    yolo track model=lablens/output/cv/training/chemeq25-yolo11n/weights/best.pt source=0 show=True
+
+To stop the live preview, press ``q`` while the preview window is focused, or
+press ``Ctrl+C`` in the terminal running the command. On macOS, allow camera
+access for the terminal app in System Settings > Privacy & Security > Camera.
+This live CLI preview displays detections and tracks but does not write the
+timestamped event file. For events aligned to Oido, analyze the LabLens AVI and
+its matching TXT transcript. Updated firmware records the first saved video
+frame's offset from the session start in the transcript header. The analyzer
+uses that offset so each CV event's ``timestamp_ms`` shares the transcript's
+session-relative clock; ``video_timestamp_ms`` preserves the time relative to
+the first video frame for traceability::
+
+    python lablens/tools/cv_analyze_video.py path/to/S0000001-<video-hash>.avi --transcript path/to/S0000001-<transcript-hash>.txt --model lablens/output/cv/training/chemeq25-yolo11n/weights/best.pt
+
+To combine timestamped transcript segments and CV observations into one
+chronological JSONL file for later protocol/LLM processing::
+
+    python lablens/tools/cv_merge_timeline.py path/to/S0000001-<transcript-hash>.txt path/to/S0000001-<video-hash>.events.jsonl
+
+The analyzer writes a sibling ``.events.jsonl`` file. Detection and movement
+records include a session ID, session-relative and video-relative timestamps,
+label, detector confidence, normalized image coordinates, and track ID. The
+merge tool checks that the TXT and AVI event files share a session ID and video
+offset, then writes a combined timeline. A detector score is not an action
+confidence: movement records only say that a tracked object's center moved.
+They do not claim that the object was picked up or that pipetting occurred.
+
+For a later action-recognition experiment, add LabLens-specific labeled clips.
+Hugging Face's VideoMAE Kinetics model is a video classifier with generic action
+labels, not an object detector. For a later on-device experiment, Edge Impulse
+is a stronger workflow candidate: it has a
+public XIAO ESP32-S3 Sense object-detection deployment and can export a Zephyr
+module. Its FOMO detector reports object centroids rather than full-size boxes,
+which may suit a fixed bench camera but needs evaluation on the team's footage.
+Neither route supplies LabLens-specific labels without training data. The
+current firmware's JPEG frames, available RAM, and Zephyr build must be validated
+before moving inference back onto the device. Dataset source and attribution are
+recorded by the download script; downloaded data and trained weights live under
+``lablens/output/cv`` and should not be committed to Git.
+
 Memory: three 115 KB frame buffers (about 0.35 MB) are allocated from PSRAM at the
 first session, after Oido has loaded. If they don't fit, the board prints
 ``Camera: insufficient PSRAM ...`` and sessions continue without video; the same

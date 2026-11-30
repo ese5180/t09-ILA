@@ -1,0 +1,10 @@
+{
+  "board": "xiao_esp32s3/esp32s3/procpu/sense",
+  "version": 1,
+  "bootloader_bytes": 53888,
+  "signed_application_bytes": 444074,
+  "signature_verified_locally": true,
+  "hardware_tests": "Not established by this command",
+  "zephyr_revision": "8445f9958c756bc91931882c07e174e9650e55c9",
+  "mcuboot_revision": "aa32eaaad41cc345e6f6e6633368a4766fe23c25"
+}

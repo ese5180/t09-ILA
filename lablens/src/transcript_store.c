@@ -131,7 +131,7 @@ int transcript_begin(void)
 }
 
 /* Reuse the WAV's session number and recording clock, not the processing time. */
-int transcript_from_audio(const char *wav_path)
+int transcript_from_audio(const char *wav_path, uint64_t video_start_offset_ms)
 {
     k_mutex_lock(&storage_lock, K_FOREVER);
     int err = active ? -EBUSY : 0;
@@ -154,10 +154,18 @@ int transcript_from_audio(const char *wav_path)
     if (!err) {
         active = true;
         write_error = 0;
-        char header[192];
-        snprintf(header, sizeof(header), "Firmware: %s\nSource: %s\n"
-                 "Transcribed after capture; timestamps refer to recording.\n\n",
-                 CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION, wav_path);
+        char header[256];
+        if (video_start_offset_ms != UINT64_MAX) {
+            snprintf(header, sizeof(header), "Firmware: %s\nSource: %s\n"
+                     "Transcribed after capture; timestamps refer to recording.\n"
+                     "Video start offset: %llu ms\n\n",
+                     CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION, wav_path,
+                     (unsigned long long)video_start_offset_ms);
+        } else {
+            snprintf(header, sizeof(header), "Firmware: %s\nSource: %s\n"
+                     "Transcribed after capture; timestamps refer to recording.\n\n",
+                     CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION, wav_path);
+        }
         err = write_text(header);
         if (!err) { err = fs_sync(&session); }
         if (err) { fs_close(&session); active = false; }

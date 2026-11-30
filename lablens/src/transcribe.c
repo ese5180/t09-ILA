@@ -414,7 +414,9 @@ static int infer_wav(struct fs_file_t *input)
 
 static int transcribe_saved(const char *path)
 {
-    int err = transcript_from_audio(path);
+    uint64_t video_offset_ms;
+    if (!camera_video_start_offset_ms(&video_offset_ms)) { video_offset_ms = UINT64_MAX; }
+    int err = transcript_from_audio(path, video_offset_ms);
     if (err) { return err; }
     static struct fs_file_t input; /* Keep the handle defined across an OOM unwind. */
     fs_file_t_init(&input);

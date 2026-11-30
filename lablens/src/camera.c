@@ -30,6 +30,8 @@ static struct fs_file_t video;
 static char path[40];
 static int write_err;
 static uint32_t frames, dropped, movi_bytes, max_frame, first_ts, last_ts;
+static uint64_t first_frame_session_ms;
+static bool first_frame_offset_valid;
 
 /* The DVP interface sizes DMA buffers from its own format, and its JPEG size is
  * zero. Give it a 240x240 RGB565 size (115200 B per buffer), then switch only the
@@ -148,11 +150,22 @@ static void camera_main(void *a, void *b, void *c)
             size_t len = jpeg_length(vbuf->buffer, vbuf->bytesused);
             if (!len) {
                 dropped++;
-            } else if ((write_err = write_frame(vbuf->buffer, len)) == 0) {
-                if (!frames) { first_ts = vbuf->timestamp; }
-                last_ts = vbuf->timestamp;
-                frames++;
-                max_frame = MAX(max_frame, len);
+            } else {
+                bool first_frame = frames == 0;
+                uint64_t frame_session_ms = first_frame ? transcript_elapsed_ms() : 0;
+                write_err = write_frame(vbuf->buffer, len);
+                if (write_err) {
+                    /* Keep the existing storage-error handling below. */
+                } else {
+                    if (first_frame) {
+                        first_ts = vbuf->timestamp;
+                        first_frame_session_ms = frame_session_ms;
+                        first_frame_offset_valid = true;
+                    }
+                    last_ts = vbuf->timestamp;
+                    frames++;
+                    max_frame = MAX(max_frame, len);
+                }
             }
         }
         video_enqueue(cam, vbuf);
@@ -176,6 +189,8 @@ int camera_start(const atomic_t *recording)
     strcpy(receipt, path);
     strcpy(strrchr(receipt, '.'), ".VOK");
     frames = dropped = movi_bytes = max_frame = 0;
+    first_frame_session_ms = 0;
+    first_frame_offset_valid = false;
     write_err = 0;
     uint8_t header[AVI_HEADER];
     avi_header(header, false);
@@ -219,6 +234,13 @@ void camera_release(void)
     tried = ready = false;
 }
 
+bool camera_video_start_offset_ms(uint64_t *offset_ms)
+{
+    if (!offset_ms || !first_frame_offset_valid) { return false; }
+    *offset_ms = first_frame_session_ms;
+    return true;
+}
+
 int camera_finish(void)
 {
     if (!running) { return 0; }
@@ -250,4 +272,9 @@ int camera_finish(void)
 int camera_start(const atomic_t *recording) { return -ENOTSUP; }
 int camera_finish(void) { return 0; }
 void camera_release(void) { }
+bool camera_video_start_offset_ms(uint64_t *offset_ms)
+{
+    (void)offset_ms;
+    return false;
+}
 #endif
