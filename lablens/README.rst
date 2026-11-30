@@ -183,6 +183,39 @@ and stop commands remain available. Keep oido_terminal.py running to save
 button-triggered sessions into output/transcripts on the PC.
 
 D0 and D1 avoid the camera, microphone, and SD pins in this board configuration.
+
+Upload indicator and recording duration
+--------------------------------------
+With power disconnected, wire D3 / GPIO4 through a 330 ohm resistor to a second
+LED's anode; connect its cathode to GND. This LED is on during each completed
+file's upload attempt (including connection and acknowledgement), and off on
+success or failure. It stays off during live preview and transcription. D1
+continues to indicate microphone recording. UART prints ``Upload: START`` and
+``Upload: END`` with the result code; zero means success.
+
+There is no 20-second session timer. Camera progress prints every ten seconds;
+increasing frame/byte counts mean SD capture continues even if preview freezes.
+Preview send failures now print their error and back off for two seconds to
+reduce Wi-Fi pressure. A stalled camera reports how long it has waited for a
+frame. Capture errors and button STOP messages identify other stop causes.
+Live preview uses a separate worker and one 115,200-byte PSRAM frame slot;
+busy previews are skipped rather than holding camera DMA buffers during Wi-Fi
+sends. Packets are paced five milliseconds apart. The slot is freed before
+offline transcription, leaving that memory available to Oido.
+The worker uses a 3 KiB internal-RAM stack. Oido's optional fast allocation pool
+is 44 KiB; allocations that do not fit there fall back to PSRAM.
+
+Duration depends on free SD space and the measured MJPEG bitrate, not storing
+the whole session in PSRAM. The receiver currently accepts AVI files up to
+1 GiB. Divide that size by AVI bytes per second to estimate the transferable
+duration; leave room for WAV audio (32,000 bytes/second at 16 kHz mono).
+FAT32 and the current RIFF format also require individual files below 4 GiB.
+These are size ceilings, not verified continuous-recording endurance limits.
+Automatic file splitting is not implemented. Smaller frames or a lower camera
+FPS reduce storage and upload time. Completed-file uploads happen after capture
+and transcription; speeding those uploads reduces turnaround time, not capture
+memory use. Current 4 KiB HTTP chunks intentionally bound TCP buffering on the
+MCU; raising them needs on-device testing under network pressure.
 Use the external LED, not the onboard GPIO21 LED shared with SD chip select.
 Upload build/lablens-oido/lablens/zephyr/zephyr.signed.bin over BLE FOTA and
 confirm version 2.1.2+0 before the next reset. Physical switch/LED operation
@@ -654,3 +687,14 @@ buffers from its own format, so the firmware gives it a 240x240 RGB565 size and
 sets only the sensor to JPEG; each frame ends at VSYNC and is trimmed at its JPEG
 end marker. Camera frame rate, capture-time SD write load, sustained upload
 throughput and low-power audio quality require further on-board testing.
+
+Receiver authentication and port ownership
+------------------------------------------
+Run either tools/lablens_live_demo.py or tools/transcript_receiver.py, not both:
+the live demo already includes the HTTP upload receiver on port 8080. Both now
+load lablens/.keys/wifi-upload-token.txt through the same helper. The older
+repository-root .keys/wifi-upload-token.txt is not used by these programs.
+Windows uses exclusive port binding, so a second receiver fails immediately.
+Startup and authentication errors report non-secret token fingerprints to help
+identify stale processes or mismatched configuration. Restart the selected
+server after changing its token file, then run wifi_test on the ESP32.

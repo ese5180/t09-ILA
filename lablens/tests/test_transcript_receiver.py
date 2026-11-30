@@ -8,12 +8,15 @@ import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("receiver", Path(__file__).resolve().parents[1] / "tools/transcript_receiver.py")
 receiver = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(receiver)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from lablens_live_demo import LiveHandler
+import lablens_live_demo
+import transcript_receiver as shared_receiver
 
 class ReceiverTests(unittest.TestCase):
     def setUp(self):
@@ -59,6 +62,30 @@ class ReceiverTests(unittest.TestCase):
     def test_wrong_token(self):
         self.assertEqual(self.put(b"x\nEND: ok\n", token="wrong"), 401)
         self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_auth_probe_accepts_only_matching_token(self):
+        for token, expected in (("a" * 32, 200), ("b" * 32, 401), (None, 401)):
+            conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
+            headers = {} if token is None else {"Authorization": "Bearer " + token}
+            conn.request("GET", "/auth", headers=headers)
+            response = conn.getresponse()
+            self.assertEqual(response.status, expected)
+            response.read()
+            conn.close()
+
+    def test_live_demo_and_receiver_share_persisted_token(self):
+        self.assertIs(lablens_live_demo.load_upload_token, shared_receiver.load_upload_token)
+        token_file = self.root / "shared.keys" / "wifi-upload-token.txt"
+        with patch.object(shared_receiver, "TOKEN_FILE", token_file):
+            first = shared_receiver.load_upload_token()
+            self.assertEqual(len(first), 32)
+            self.assertEqual(lablens_live_demo.load_upload_token(), first)
+            token_file.write_text("b" * 32, encoding="ascii")
+            self.assertEqual(lablens_live_demo.load_upload_token(), "b" * 32)
+
+    def test_second_listener_is_rejected(self):
+        with self.assertRaises(OSError):
+            receiver.make_server("127.0.0.1", self.server.server_port, self.root, "b" * 32)
 
     def test_path_traversal(self):
         self.assertEqual(self.put(b"x\nEND: ok\n", path="/upload/../outside.TXT"), 400)

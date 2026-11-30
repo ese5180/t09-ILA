@@ -52,6 +52,9 @@
         recording_led: recording_led {
             gpios = <&gpio0 2 GPIO_ACTIVE_HIGH>;
         };
+        upload_led: upload_led {
+            gpios = <&gpio0 4 GPIO_ACTIVE_HIGH>;
+        };
     };
 };
 

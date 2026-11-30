@@ -8,12 +8,14 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import struct
 import tempfile
 import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+TOKEN_FILE = ROOT / ".keys/wifi-upload-token.txt"
 MAX_BYTES = 1024 * 1024
 MAX_AUDIO_BYTES = 512 * 1024 * 1024  # about 4.6 hours of 16 kHz 16-bit mono
 MAX_VIDEO_BYTES = 1024 * 1024 * 1024  # MJPEG AVI from the session camera
@@ -30,7 +32,13 @@ class Receiver(BaseHTTPRequestHandler):
 
     def authorized(self):
         expected = "Bearer " + self.server.token
-        return hmac.compare_digest(self.headers.get("Authorization", "").encode(), expected.encode())
+        supplied = self.headers.get("Authorization", "")
+        accepted = hmac.compare_digest(supplied.encode(), expected.encode())
+        if not accepted:
+            value = supplied.removeprefix("Bearer ")
+            self.log_error("Token mismatch: received length=%d fingerprint=%s; expected length=%d fingerprint=%s",
+                           len(value), fingerprint(value), len(self.server.token), fingerprint(self.server.token))
+        return accepted
 
     def do_GET(self):
         # /health needs no token; /auth lets wifi_test check the token without uploading.
@@ -246,8 +254,31 @@ def add_avi_index(path):
     return True
 
 
+def fingerprint(token):
+    return hashlib.sha256(token.encode()).hexdigest()[:12]
+
+
+def load_upload_token():
+    TOKEN_FILE.parent.mkdir(exist_ok=True)
+    if not TOKEN_FILE.exists():
+        TOKEN_FILE.write_text(secrets.token_hex(16), encoding="ascii")
+    token = TOKEN_FILE.read_text(encoding="ascii").strip()
+    if not re.fullmatch(r"[0-9a-f]{16,64}", token):
+        raise ValueError(f"Invalid upload token in {TOKEN_FILE}")
+    return token
+
+
+class UploadServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # Windows must reject a second receiver instead of sharing the same port.
+        if os.name == "nt":
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def make_server(host, port, output, token):
-    server = ThreadingHTTPServer((host, port), Receiver)
+    server = UploadServer((host, port), Receiver)
     server.output, server.token = Path(output), token
     server.video_progress = {}
     server.video_progress_lock = threading.Lock()
@@ -260,17 +291,15 @@ def main():
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--output", type=Path, default=ROOT / "output/transcripts/wifi")
     args = parser.parse_args()
-    token_file = ROOT / ".keys/wifi-upload-token.txt"
-    token_file.parent.mkdir(exist_ok=True)
-    if not token_file.exists():
-        token_file.write_text(secrets.token_hex(16), encoding="ascii")
-    token = token_file.read_text(encoding="ascii").strip()
-    if not re.fullmatch(r"[0-9a-f]{16,64}", token):
-        parser.error("Invalid token in .keys/wifi-upload-token.txt")
-    print(f"Receiver: port {args.port}; destination: {args.output}")
-    print(f'On ESP32: wifi_setup "LoriPhone" "lorilori" 172.20.10.2 {token}')
-    print("Keep this terminal running. Use ipconfig to find the Wi-Fi adapter IPv4 address.")
+    try:
+        token = load_upload_token()
+    except ValueError as exc:
+        parser.error(str(exc))
     with make_server(args.bind, args.port, args.output, token) as server:
+        print(f"Receiver: PID {os.getpid()}; port {server.server_port}; destination: {args.output}", flush=True)
+        print(f"Token file: {TOKEN_FILE}; fingerprint: {fingerprint(token)}", flush=True)
+        print(f'On ESP32: wifi_setup "IPHONE_NAME" "HOTSPOT_PASSWORD" PC_IPV4 {token}', flush=True)
+        print("Keep this terminal running. Use ipconfig to find the Wi-Fi adapter IPv4 address.", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

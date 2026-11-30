@@ -139,15 +139,22 @@ static void camera_main(void *a, void *b, void *c)
 {
     bool warned = false;
     int64_t started = k_uptime_get();
+    int64_t last_report = started, last_frame = started;
     while (atomic_get(session_recording) && !write_err) {
         struct video_buffer *vbuf;
         if (video_dequeue(cam, &vbuf, K_MSEC(500))) {
+            if (k_uptime_get() - last_report >= 5000) {
+                printk("Camera: waiting for frame, last received %lld ms ago\n",
+                       (long long)(k_uptime_get() - last_frame));
+                last_report = k_uptime_get();
+            }
             if (!frames && !warned && k_uptime_get() - started > 3000) {
                 printk("Camera: no frames yet; check the camera ribbon\n");
                 warned = true;
             }
             continue;
         }
+        last_frame = k_uptime_get();
         if (!frames || vbuf->timestamp - last_ts >= FRAME_MS) {
             sys_cache_data_invd_range(vbuf->buffer, vbuf->bytesused);
             size_t len = jpeg_length(vbuf->buffer, vbuf->bytesused);
@@ -180,6 +187,11 @@ static void camera_main(void *a, void *b, void *c)
             }
         }
         video_enqueue(cam, vbuf);
+        if (k_uptime_get() - last_report >= 10000) {
+            printk("Camera: capturing, %u frames, %u bytes saved\n",
+                   (unsigned)frames, (unsigned)movi_bytes);
+            last_report = k_uptime_get();
+        }
     }
     if (write_err) { printk("Camera: SD write failed (%d); video stopped\n", write_err); }
 }

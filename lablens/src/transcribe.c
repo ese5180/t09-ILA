@@ -28,7 +28,7 @@
 #define MODEL_CRC 0x02e97df9u
 /* Internal-RAM heap for Oido's small hot buffers; larger requests fall back to PSRAM.
  * 48 KB leaves room in DRAM for the camera thread and 64-entry DMA arrays. */
-K_HEAP_DEFINE(fast_heap, 49152);
+K_HEAP_DEFINE(fast_heap, 45056);
 K_MEM_SLAB_DEFINE(mic_slab, FRAME_BYTES, 16, 4);
 K_THREAD_STACK_DEFINE(capture_stack, 4096);
 K_THREAD_STACK_DEFINE(inference_stack, 16384);
@@ -315,6 +315,7 @@ static void capture(void *a, void *b, void *c)
         size_t bytes;
         err = i2s_read(mic, &block, &bytes);
         if (err) {
+            printk("Microphone: I2S read failed (%d)\n", err);
             break;
         }
         if (bytes != FRAME_BYTES) {
@@ -329,6 +330,7 @@ static void capture(void *a, void *b, void *c)
             atomic_inc(&audio_frames);
             /* Save every frame; microphone warmup is skipped during replay only. */
             err = k_msgq_put(&audio, block, K_NO_WAIT);
+            if (err) { printk("Microphone: SD writer fell behind; audio queue full\n"); }
         }
         k_mem_slab_free(&mic_slab, block);
     }

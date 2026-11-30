@@ -14,6 +14,9 @@
 #include <zephyr/settings/settings.h>
 #include <zephyr/shell/shell.h>
 #include <zephyr/drivers/hwinfo.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/init.h>
+#include <zephyr/multi_heap/shared_multi_heap.h>
 #include <zephyr/sys/byteorder.h>
 #include "wifi_upload.h"
 
@@ -31,6 +34,30 @@ static char live_token[65];
 /* PSRAM keeps packet scratch off the nearly-full internal DRAM heap. */
 static uint8_t live_packet_buffer[LIVE_PACKET_SIZE] __attribute__((section(".ext_ram.bss")));
 K_MUTEX_DEFINE(live_lock);
+static int64_t live_retry_after;
+#define LIVE_FRAME_MAX 115200
+static uint8_t *live_jpeg;
+static size_t live_jpeg_len;
+static uint32_t live_sequence, live_timestamp;
+static bool live_pending;
+static atomic_t live_worker_running;
+K_SEM_DEFINE(live_ready, 0, 1);
+K_THREAD_STACK_DEFINE(live_stack, 3072);
+static struct k_thread live_thread;
+static void live_worker(void *a, void *b, void *c);
+static const struct gpio_dt_spec upload_led = GPIO_DT_SPEC_GET(DT_NODELABEL(upload_led), gpios);
+static bool upload_led_ready;
+K_MUTEX_DEFINE(upload_lock);
+
+static int upload_led_init(void)
+{
+    int err = gpio_is_ready_dt(&upload_led) ?
+        gpio_pin_configure_dt(&upload_led, GPIO_OUTPUT_INACTIVE) : -ENODEV;
+    upload_led_ready = !err;
+    if (err) { printk("Upload LED: initialization failed (%d)\n", err); }
+    return 0;
+}
+SYS_INIT(upload_led_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
 
 static struct upload_config {
     char ssid[33], password[64], host[16], token[65];
@@ -80,10 +107,38 @@ static int cmd_wifi_setup(const struct shell *sh, size_t argc, char **argv)
 }
 SHELL_CMD_ARG_REGISTER(wifi_setup, NULL, "wifi_setup \"SSID\" \"password\" PC_IP hex_token", cmd_wifi_setup, 5, 0);
 
+static struct net_mgmt_event_callback wifi_debug_callback;
+static bool wifi_debug_registered;
+
+static void wifi_debug_event(struct net_mgmt_event_callback *cb, uint64_t event,
+                             struct net_if *iface)
+{
+    ARG_UNUSED(iface);
+    if (!cb->info || cb->info_length < sizeof(struct wifi_status)) {
+        printk("Wi-Fi debug: %s event without status\n",
+               event == NET_EVENT_WIFI_CONNECT_RESULT ? "connect" : "disconnect");
+        return;
+    }
+    const struct wifi_status *result = cb->info;
+    if (event == NET_EVENT_WIFI_CONNECT_RESULT) {
+        printk("Wi-Fi debug: connect result=%d (%s)\n", result->status,
+               wifi_conn_status_txt(result->conn_status));
+    } else if (event == NET_EVENT_WIFI_DISCONNECT_RESULT) {
+        printk("Wi-Fi debug: disconnect reason=%d (%s)\n", result->status,
+               wifi_disconn_reason_txt(result->disconn_reason));
+    }
+}
+
 static int connect_hotspot(const struct upload_config *c)
 {
     struct net_if *iface = net_if_get_wifi_sta();
-    if (!iface) { return -ENODEV; }
+    if (!iface) { printk("Wi-Fi debug: station interface unavailable\n"); return -ENODEV; }
+    if (!wifi_debug_registered) {
+        net_mgmt_init_event_callback(&wifi_debug_callback, wifi_debug_event,
+                                     NET_EVENT_WIFI_CONNECT_RESULT | NET_EVENT_WIFI_DISCONNECT_RESULT);
+        net_mgmt_add_event_callback(&wifi_debug_callback);
+        wifi_debug_registered = true;
+    }
     struct wifi_iface_status status = {0};
     net_mgmt(NET_REQUEST_WIFI_IFACE_STATUS, iface, &status, sizeof(status));
     if (status.state >= WIFI_STATE_ASSOCIATED && status.state <= WIFI_STATE_COMPLETED &&
@@ -95,15 +150,27 @@ static int connect_hotspot(const struct upload_config *c)
         .channel = WIFI_CHANNEL_ANY, .band = WIFI_FREQ_BAND_2_4_GHZ, .timeout = 20,
     };
     int err = net_mgmt(NET_REQUEST_WIFI_CONNECT, iface, &params, sizeof(params));
+    printk("Wi-Fi debug: connect request=%d (2.4 GHz, PSK); starting DHCP\n", err);
     if (err && err != -EALREADY) { return err; }
     net_dhcpv4_start(iface);
+    int previous_state = -1;
     for (int i = 0; i < 100; i++) {
         status.state = WIFI_STATE_UNKNOWN;
-        net_mgmt(NET_REQUEST_WIFI_IFACE_STATUS, iface, &status, sizeof(status));
+        int status_err = net_mgmt(NET_REQUEST_WIFI_IFACE_STATUS, iface, &status, sizeof(status));
+        struct net_in_addr *ip = net_if_ipv4_get_global_addr(iface, NET_ADDR_PREFERRED);
+        if (status.state != previous_state || i % 20 == 0) {
+            char address[16] = "not assigned";
+            if (ip) { zsock_inet_ntop(AF_INET, ip, address, sizeof(address)); }
+            printk("Wi-Fi debug: %d.%02d s status=%d state=%d (%s) IP=%s channel=%u RSSI=%d dBm\n",
+                   i / 4, (i % 4) * 25, status_err, status.state,
+                   wifi_state_txt(status.state), address, status.channel, status.rssi);
+            previous_state = status.state;
+        }
         if (status.state >= WIFI_STATE_ASSOCIATED && status.state <= WIFI_STATE_COMPLETED &&
-            net_if_ipv4_get_global_addr(iface, NET_ADDR_PREFERRED)) { return 0; }
+            ip) { return 0; }
         k_sleep(K_MSEC(250));
     }
+    printk("Wi-Fi debug: timed out; disconnecting after final status above\n");
     net_mgmt(NET_REQUEST_WIFI_DISCONNECT, iface, NULL, 0);
     return -ETIMEDOUT;
 }
@@ -251,7 +318,7 @@ static int upload_video(const struct upload_config *c, const char *device, const
     return 0;
 }
 
-int wifi_upload_file(const char *path)
+static int upload_file(const char *path)
 {
     struct upload_config c;
     k_mutex_lock(&config_lock, K_FOREVER); c = config; k_mutex_unlock(&config_lock);
@@ -303,6 +370,19 @@ int wifi_upload_file(const char *path)
         }
     }
     zsock_close(sock); fs_close(&file);
+    return err;
+}
+
+int wifi_upload_file(const char *path)
+{
+    k_mutex_lock(&upload_lock, K_FOREVER);
+    /* One cleanup path turns the indicator off on success and every failure. */
+    if (upload_led_ready) { gpio_pin_set_dt(&upload_led, 1); }
+    printk("Upload: START %s\n", path);
+    int err = upload_file(path);
+    if (upload_led_ready) { gpio_pin_set_dt(&upload_led, 0); }
+    printk("Upload: END %s (%d)\n", path, err);
+    k_mutex_unlock(&upload_lock);
     return err;
 }
 
@@ -382,6 +462,7 @@ static size_t live_packet(uint8_t *packet, uint8_t type, const char *session_id,
 
 int wifi_live_start(const char *session_id)
 {
+	if (atomic_get(&live_worker_running)) { return -EBUSY; }
 	struct upload_config c;
 	k_mutex_lock(&config_lock, K_FOREVER); c = config; k_mutex_unlock(&config_lock);
 	if (!valid(&c) || strlen(c.token) != 32 || strlen(session_id) != 8) { return -EINVAL; }
@@ -403,6 +484,17 @@ int wifi_live_start(const char *session_id)
 		k_mutex_unlock(&live_lock); return err;
 	}
 	zsock_fcntl(live_socket, ZVFS_F_SETFL, ZVFS_O_NONBLOCK);
+	live_jpeg = shared_multi_heap_aligned_alloc(SMH_REG_ATTR_EXTERNAL, 16, LIVE_FRAME_MAX);
+	if (!live_jpeg) {
+		zsock_close(live_socket); live_socket = -1;
+		k_mutex_unlock(&live_lock); return -ENOMEM;
+	}
+	live_pending = false;
+	live_retry_after = 0;
+	k_sem_reset(&live_ready);
+	atomic_set(&live_worker_running, 1);
+	k_thread_create(&live_thread, live_stack, K_THREAD_STACK_SIZEOF(live_stack),
+			live_worker, NULL, NULL, NULL, 7, 0, K_NO_WAIT);
 	uint8_t packet[LIVE_HEADER_SIZE + 32];
 	size_t len = live_packet(packet, LIVE_ANNOUNCE, live_session, 0, 0, 0, 0, NULL, 0);
 	(void)zsock_send(live_socket, packet, len, 0);
@@ -413,11 +505,27 @@ int wifi_live_start(const char *session_id)
 void wifi_live_frame(const char *session_id, uint32_t sequence, uint32_t timestamp_ms,
 		     const uint8_t *jpeg, size_t jpeg_len)
 {
-	if (!jpeg || !jpeg_len || strcmp(session_id, live_session)) { return; }
+	if (!jpeg || !jpeg_len || jpeg_len > LIVE_FRAME_MAX) { return; }
 	if (k_mutex_lock(&live_lock, K_NO_WAIT)) { return; }
-	if (live_socket < 0) { k_mutex_unlock(&live_lock); return; }
+	/* Copy one frame, then return the DMA buffer immediately. Never queue a backlog. */
+	if (live_socket >= 0 && !live_pending && !strcmp(session_id, live_session) &&
+	    k_uptime_get() >= live_retry_after) {
+		memcpy(live_jpeg, jpeg, jpeg_len);
+		live_jpeg_len = jpeg_len;
+		live_sequence = sequence; live_timestamp = timestamp_ms;
+		live_pending = true;
+		k_sem_give(&live_ready);
+	}
+	k_mutex_unlock(&live_lock);
+}
+
+static void live_send_frame(void)
+{
+	const uint8_t *jpeg = live_jpeg;
+	size_t jpeg_len = live_jpeg_len;
+	uint32_t sequence = live_sequence, timestamp_ms = live_timestamp;
 	uint16_t count = (uint16_t)((jpeg_len + LIVE_CHUNK - 1) / LIVE_CHUNK);
-	if (!count) { k_mutex_unlock(&live_lock); return; }
+	if (!count) { return; }
 	uint8_t *packet = live_packet_buffer;
 	/* Repeat the authenticated announce before each frame, so a receiver that
 	 * starts late or misses a UDP datagram can still acquire this session. */
@@ -428,16 +536,38 @@ void wifi_live_frame(const char *session_id, uint32_t sequence, uint32_t timesta
 		size_t part = MIN(LIVE_CHUNK, jpeg_len - offset);
 		n = live_packet(packet, LIVE_FRAME, live_session, sequence, timestamp_ms, i, count,
 				jpeg + offset, part);
-		if (zsock_send(live_socket, packet, n, 0) < 0) { break; }
+		if (zsock_send(live_socket, packet, n, 0) < 0) {
+			int err = errno;
+			/* Drop preview frames briefly so SD capture can keep draining buffers. */
+			live_retry_after = k_uptime_get() + 2000;
+			printk("Preview: send failed (%d); retrying in 2 s, SD capture continues\n", err);
+			break;
+		}
 		/* Let the Wi-Fi TX pool drain between UDP fragments. */
-		k_sleep(K_MSEC(1));
+		k_sleep(K_MSEC(5));
 	}
-	k_mutex_unlock(&live_lock);
+}
+
+static void live_worker(void *a, void *b, void *c)
+{
+	while (atomic_get(&live_worker_running)) {
+		k_sem_take(&live_ready, K_FOREVER);
+		k_mutex_lock(&live_lock, K_FOREVER);
+		if (atomic_get(&live_worker_running) && live_pending) { live_send_frame(); }
+		live_pending = false;
+		k_mutex_unlock(&live_lock);
+	}
 }
 
 void wifi_live_stop(const char *session_id)
 {
+	if (strcmp(session_id, live_session)) { return; }
+	if (atomic_cas(&live_worker_running, 1, 0)) {
+		k_sem_give(&live_ready);
+		k_thread_join(&live_thread, K_FOREVER);
+	}
 	k_mutex_lock(&live_lock, K_FOREVER);
+	if (live_jpeg) { shared_multi_heap_free(live_jpeg); live_jpeg = NULL; }
 	if (live_socket >= 0 && !strcmp(session_id, live_session)) {
 		uint8_t packet[LIVE_HEADER_SIZE + 32];
 		size_t len = live_packet(packet, LIVE_STOP, live_session, 0, 0, 0, 0, NULL, 0);

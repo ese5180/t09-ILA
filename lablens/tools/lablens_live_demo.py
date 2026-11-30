@@ -21,7 +21,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from transcript_receiver import Receiver, make_server
+from transcript_receiver import Receiver, make_server, load_upload_token, TOKEN_FILE, fingerprint
 
 
 MAGIC = b"LLCV"
@@ -319,6 +319,9 @@ class LiveDemo:
                 result = json.loads(response.read().decode("utf-8"))
         except HTTPError as exc:
             details = exc.read(1000).decode("utf-8", errors="replace")
+            if not details.strip():
+                details = ("The HTTP endpoint returned an empty error body. "
+                           "Check API access from this terminal; no provider explanation was supplied.")
             raise ValueError(f"{service} API returned HTTP {exc.code}: {details.replace(key, '[redacted]')}") from exc
         except (URLError, TimeoutError) as exc:
             raise ValueError(f"Could not reach {service} API: {exc}") from exc
@@ -556,11 +559,10 @@ def main():
                         help="AI summary provider (defaults to Claude if ANTHROPIC_API_KEY is set)")
     parser.add_argument("--model-name", help="AI summary model; defaults to the selected provider's model")
     args = parser.parse_args()
-    token_file = Path(__file__).resolve().parents[2] / ".keys/wifi-upload-token.txt"
-    token_file.parent.mkdir(exist_ok=True)
-    if not token_file.is_file():
-        token_file.write_text(secrets.token_hex(16), encoding="ascii")
-    token = token_file.read_text(encoding="ascii").strip()
+    try:
+        token = load_upload_token()
+    except ValueError as exc:
+        parser.error(str(exc))
     if not re.fullmatch(r"[0-9a-f]{32}", token):
         parser.error("Live preview expects the receiver's 32-character hex token")
     if args.model and not args.model.is_file():
@@ -571,6 +573,7 @@ def main():
     server.demo = demo
     threading.Thread(target=udp_listener, args=(demo, args.bind, args.udp_port), daemon=True).start()
     print(f"Browser UI: http://127.0.0.1:{args.port}/", flush=True)
+    print(f"Token file: {TOKEN_FILE}; fingerprint: {fingerprint(token)}", flush=True)
     print(f"AI summary provider: {demo.summary_provider} ({demo.model_name})", flush=True)
     print(f"Receiver token for wifi_setup (keep private): {token}", flush=True)
     print("Device receiver: HTTP", args.port, "UDP", args.udp_port, "(keep this process running)", flush=True)

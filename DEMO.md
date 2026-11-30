@@ -68,11 +68,14 @@ If the hotspot itself changed, reset the board after saving and reconnect minite
 To set or replace the API key, first copy a new key from [Claude Console API keys](https://platform.claude.com/settings/keys). If the dashboard is already running, wait until any recording and uploads finish, then stop it with **Ctrl+C** in tab A. Run these commands in tab A **before relaunching the receiver**, pasting the key at the hidden prompt:
 
 ```zsh
-read -rs 'ANTHROPIC_API_KEY?Paste Claude API key and press Return: '
+read -rs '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'
 printf '\n'
 export ANTHROPIC_API_KEY
 ```
 
+$secret = Read-Host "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" -AsSecureString
+$env:ANTHROPIC_API_KEY = [System.Net.NetworkCredential]::new("", $secret).Password
+Remove-Variable secret
 Rerun the dashboard command in step 1 (Claude is automatically selected when `ANTHROPIC_API_KEY` is set, or explicitly add `--provider anthropic`). The exported key lasts for this terminal session only; it is not stored in firmware or the repository. Replacing it does not require rebuilding or flashing the ESP32. For OpenAI, use `OPENAI_API_KEY` and `--provider openai` instead.
 
 After the transcript appears, click **Generate AI summary**. This sends transcript, CV observations, and optional protocol text to the selected API. If the API reports insufficient credits, continue demonstrating the local timeline and history. Neither needs API credits.
