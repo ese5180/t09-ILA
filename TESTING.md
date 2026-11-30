@@ -356,17 +356,38 @@ and only one of them is actually required for this section:**
   uploads — this alone is sufficient for §2.3-2.5 below (coredump, reboot
   reason, heartbeat, `heartbeat_relay.py`). If "last seen" in the
   dashboard looks stale, check this key first.
-- `MEMFAULT_ORG` + `MEMFAULT_ORG_TOKEN` (an org-level **user** API key,
-  generated from your Memfault profile page, not project settings) is
-  only needed for org-level CLI calls like `upload-mcu-symbols`. Getting
-  this one wrong produces an HTTP 401 specifically on the symbols upload
-  — it does **not** block heartbeat/chunk relay, so don't chase it if all
+- A **User API Key** (generated from your Memfault *profile* page, not org
+  settings) is only needed for org-level CLI calls like `upload-mcu-symbols`.
+  It does **not** block heartbeat/chunk relay, so don't chase it if all
   you're trying to confirm is "did the heartbeat make it to the cloud."
 - If you see **"SymbolFileMissing"** on the processing log page, that's
-  cosmetic for this checkoff: it only affects whether a crash/coredump
-  can be decoded with human-readable symbol names, not whether the
-  heartbeat/coredump/reboot event itself was received. Don't mistake it
-  for the heartbeat having failed.
+  cosmetic for the heartbeat/coredump/reboot checkoff itself — it only
+  affects whether a crash dump decodes with human-readable symbol names.
+  Don't mistake it for the heartbeat having failed.
+
+**Confirmed on hardware — the actual fix for the symbols-upload 401
+(found and resolved this session):** a User API Key is *not* the same
+credential as an "Organization Auth Token," even though the CLI's
+`--org-token` flag sounds like it should accept either. `memfault-cli`
+1.12.1's `authenticator.py` sends `--org-token` straight through as
+`Authorization: Bearer <token>`, which only works for an actual Org Auth
+Token (from org-level settings). A User API Key from your *profile* page
+has to go through `--email`/`--password` (HTTP Basic auth) instead — the
+CLI's own `--password` help text says "Account password **or user API
+key**." Concretely:
+```bash
+memfault --org upenn-i6aa --project nrf-project \
+  --email <your-memfault-account-email> --password <user-api-key> \
+  upload-mcu-symbols --software-type zephyr-fw --software-version 1.0.0+0 \
+  wireless-demo/build-fota-v1.0.0/wireless-demo/zephyr/zephyr.elf
+```
+*Recorded result:* with the right auth shape, this returned `"was already
+uploaded"` — confirmed via the dashboard at
+`https://app.memfault.com/organizations/upenn-i6aa/projects/nrf-project/software/zephyr-fw/versions/1.0.0%2B0`.
+If you hit 401 again, check the auth *shape* (email+password vs.
+org-token) before assuming the credential value itself is wrong — also
+double check which email address the Memfault account actually uses, not
+just whichever one feels obvious.
 
 ### 2.2 OTA management with version info
 
