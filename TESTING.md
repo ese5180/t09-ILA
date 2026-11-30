@@ -673,6 +673,42 @@ rehearse hitting every point above inside your table's visit window.
 
 ---
 
+## 5. HRS/SRS validation checklist
+
+Per the IoT Venture Manual, "HRS and SRS should be implemented and validated
+at this point." The list below is pulled from `README.md` on
+`feature/computer-vision` (source of truth per Amy, not the older/shorter
+copy that used to live on `feature/camera`). For each line: a pointer to
+where you've already demonstrated it in this guide, or a blank if nobody's
+actually confirmed it yet — don't fill a blank in from memory, go run it.
+
+### Hardware Requirements Specification
+
+| ID | Requirement | Status | Proof pointer |
+|---|---|---|---|
+| HRS-01 | XIAO ESP32-S3 Sense, 8 MB PSRAM, for processing and BLE communication with a computer | Confirmed | §0.1 boot log `Found 8MB PSRAM device`; §1.2 BLE connect/pair |
+| HRS-02 | Included camera captures experiment observations | Confirmed | §4 step 4 `Camera ready: 320x240 MJPEG...`; step 6 `Camera saved: ..., N frames, 0 bad frames` |
+| HRS-03 | Included PDM digital microphone for verbal notes | Confirmed | §4 step 4 `Microphone: recording started`; step 6 `Microphone: recording stopped` |
+| HRS-04 | microSD slot + 32 GB microSDHC card for event storage and media buffering | Confirmed | §4 step 9 `sd_ls /SD:/SESSIONS` showing saved session files *(note: FAT32 storage/retrieval is confirmed; the card's actual 32 GB capacity specifically has never been checked — don't claim that number without looking)* |
+| HRS-05 | Tactile button + status LED for recording controls and visible device state | Confirmed | §4 step 4 `Button: START requested` / LED on; step 6 LED off |
+
+### Software Requirements Specification
+
+| ID | Requirement | Status | Proof pointer |
+|---|---|---|---|
+| SRS-01 | Local vision subsystem evaluates activity/inactivity, hand/pipette movement, tube handling; reports uncertain observations as unknown | **Unconfirmed** | |
+| SRS-02 | Each event includes event ID, session ID, device-relative timestamp, synchronized wall-clock time (when available), event type, source, and applicable confidence/protocol-step/media references | **Unconfirmed** | |
+| SRS-03 | BLE carries session commands, status, time sync, compact events; local logging continues through disconnection within storage limits; acknowledgments + duplicate detection on reconnection | Partially confirmed | §1.2 notify-after-pair + the BLE re-advertise-on-disconnect fix (this session) cover the connection/reconnection mechanics. **Unconfirmed:** logging continuing through a disconnection, and ack/duplicate-detection behavior specifically — nobody has forced a disconnect mid-logging and checked |
+| SRS-04 | Cloud processing generates transcripts and protocol-related observations for researcher review, preserving corrections and links to source records | Partially confirmed | §4 steps 7-8 (`Transcript: [start - end s] ...` + `Wi-Fi uploaded: ...`) cover transcript generation and upload. **Unconfirmed:** the "protocol-related observations" half depends on SRS-01's vision output, and no correction-preservation flow has been tested |
+
+**Bottom line:** the hardware side (HRS) is in good shape — every line has a
+real, already-demonstrated pointer. The software side (SRS) is where the
+actual risk is: SRS-01 (vision inference) is the one Amy's still building,
+and SRS-02/03/04 either depend on it or just haven't been specifically
+tested yet. Don't claim SRS-01/02 as "done" without checking with Amy first.
+
+---
+
 ## Appendix A: board shell command reference
 
 | Command | Does |
