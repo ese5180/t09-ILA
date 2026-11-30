@@ -8,6 +8,7 @@
 #include <zephyr/sys/printk.h>
 #include "camera.h"
 #include "transcript_store.h"
+#include "wifi_upload.h"
 
 #if IS_ENABLED(CONFIG_LABLENS_CAMERA)
 #include <zephyr/cache.h>
@@ -23,7 +24,7 @@ static const struct device *const cam = DEVICE_DT_GET(DT_CHOSEN(zephyr_camera));
 static const struct device *const sensor = DEVICE_DT_GET(DT_NODELABEL(ov3660));
 static struct video_buffer *bufs[NUM_BUFS];
 static bool tried, ready, running;
-K_THREAD_STACK_DEFINE(camera_stack, 3072);
+K_THREAD_STACK_DEFINE(camera_stack, 4096);
 static struct k_thread camera_thread;
 static const atomic_t *session_recording;
 static struct fs_file_t video;
@@ -32,6 +33,8 @@ static int write_err;
 static uint32_t frames, dropped, movi_bytes, max_frame, first_ts, last_ts;
 static uint64_t first_frame_session_ms;
 static bool first_frame_offset_valid;
+static char live_session[9];
+static uint64_t last_live_frame_ms;
 
 /* The DVP interface sizes DMA buffers from its own format, and its JPEG size is
  * zero. Give it a 240x240 RGB565 size (115200 B per buffer), then switch only the
@@ -165,6 +168,14 @@ static void camera_main(void *a, void *b, void *c)
                     last_ts = vbuf->timestamp;
                     frames++;
                     max_frame = MAX(max_frame, len);
+                    uint64_t now_ms = transcript_elapsed_ms();
+                    /* Preserve the full-rate SD recording; preview is capped at
+                     * about 3 fps to keep hotspot traffic bounded. */
+                    if (last_live_frame_ms == UINT64_MAX || now_ms - last_live_frame_ms >= 333) {
+                        wifi_live_frame(live_session, frames - 1, (uint32_t)now_ms,
+                                        vbuf->buffer, len);
+                        last_live_frame_ms = now_ms;
+                    }
                 }
             }
         }
@@ -206,6 +217,14 @@ int camera_start(const atomic_t *recording)
     }
     storage_give();
     if (err) { printk("Camera: cannot create %s (%d)\n", path, err); return err; }
+    const char *name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+    if (strlen(name) >= 8) {
+        memcpy(live_session, name, 8);
+        live_session[8] = '\0';
+    } else {
+        memcpy(live_session, "S0000000", 9);
+    }
+    last_live_frame_ms = UINT64_MAX;
     for (int i = 0; i < NUM_BUFS && !err; i++) { err = video_enqueue(cam, bufs[i]); }
     if (!err) { err = video_stream_start(cam, VIDEO_BUF_TYPE_OUTPUT); }
     if (err) {
@@ -215,6 +234,12 @@ int camera_start(const atomic_t *recording)
         while (!video_dequeue(cam, &vbuf, K_NO_WAIT)) { }
         storage_take(); fs_close(&video); fs_unlink(path); storage_give();
         return err;
+    }
+    int live_err = wifi_live_start(live_session);
+    if (live_err) {
+        printk("Camera: live preview unavailable (%d); recording to SD continues\n", live_err);
+    } else {
+        printk("Camera: live preview active for %s on UDP 8081\n", live_session);
     }
     session_recording = recording;
     running = true;
@@ -245,6 +270,7 @@ int camera_finish(void)
 {
     if (!running) { return 0; }
     k_thread_join(&camera_thread, K_FOREVER);
+    wifi_live_stop(live_session);
     running = false;
     /* Stream stop returns every queued and active buffer to the output queue. */
     video_stream_stop(cam, VIDEO_BUF_TYPE_OUTPUT);

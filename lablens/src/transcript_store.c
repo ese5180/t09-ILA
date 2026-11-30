@@ -389,7 +389,7 @@ SHELL_CMD_ARG_REGISTER(sd_clear_sessions, NULL, "Permanently delete sessions: sd
                        cmd_sd_clear_sessions, 2, 0);
 
 /* A small .OK receipt records acknowledged uploads across resets. SD text stays intact. */
-static int upload_pending(void)
+static int upload_pending_pass(bool text_only)
 {
     struct fs_dir_t dir;
     struct fs_dirent entry, receipt_info;
@@ -398,6 +398,7 @@ static int upload_pending(void)
     if (err) { return err; }
     while (!(err = fs_readdir(&dir, &entry)) && entry.name[0]) {
         if (!session_name(&entry)) { continue; }
+        if (text_only != (strcmp(entry.name + 8, ".TXT") == 0)) { continue; }
         bool audio = !strcmp(entry.name + 8, ".WAV");
         /* Deferred edge mode keeps WAV on SD; upload only text and video. */
         if (audio && IS_ENABLED(CONFIG_LABLENS_EDGE_PROCESSING)) { continue; }
@@ -438,6 +439,13 @@ static int upload_pending(void)
     fs_closedir(&dir);
     return err;
 }
+static int upload_pending(void)
+{
+    /* Deliver transcript evidence before any potentially slow media transfer. */
+    int err = upload_pending_pass(true);
+    return err ? err : upload_pending_pass(false);
+}
+
 int transcript_upload_pending(void)
 {
     k_mutex_lock(&storage_lock, K_FOREVER);

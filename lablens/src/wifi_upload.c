@@ -14,7 +14,23 @@
 #include <zephyr/settings/settings.h>
 #include <zephyr/shell/shell.h>
 #include <zephyr/drivers/hwinfo.h>
+#include <zephyr/sys/byteorder.h>
 #include "wifi_upload.h"
+
+#define LIVE_PORT 8081
+#define LIVE_CHUNK 1100
+#define LIVE_HEADER_SIZE 25
+#define LIVE_PACKET_SIZE (LIVE_HEADER_SIZE + 32 + LIVE_CHUNK)
+#define LIVE_ANNOUNCE 1
+#define LIVE_FRAME 2
+#define LIVE_STOP 3
+
+static int live_socket = -1;
+static char live_session[9];
+static char live_token[65];
+/* PSRAM keeps packet scratch off the nearly-full internal DRAM heap. */
+static uint8_t live_packet_buffer[LIVE_PACKET_SIZE] __attribute__((section(".ext_ram.bss")));
+K_MUTEX_DEFINE(live_lock);
 
 static struct upload_config {
     char ssid[33], password[64], host[16], token[65];
@@ -287,3 +303,93 @@ static int cmd_wifi_test(const struct shell *sh, size_t argc, char **argv)
     return 0;
 }
 SHELL_CMD_ARG_REGISTER(wifi_test, NULL, "Check hotspot, receiver and token step by step", cmd_wifi_test, 1, 0);
+
+/* The packet format is shared with tools/lablens_live_demo.py:
+ * magic, type, 8-byte session ID, frame sequence, session time (ms), fragment
+ * index/count, 32-byte upload token, then JPEG bytes. No stream traffic is sent
+ * unless the receiver's configured token is exactly 32 characters. */
+static size_t live_packet(uint8_t *packet, uint8_t type, const char *session_id,
+			  uint32_t sequence, uint32_t timestamp_ms,
+			  uint16_t index, uint16_t count, const uint8_t *payload, size_t len)
+{
+	memcpy(packet, "LLCV", 4);
+	packet[4] = type;
+	memcpy(packet + 5, session_id, 8);
+	sys_put_be32(sequence, packet + 13);
+	sys_put_be32(timestamp_ms, packet + 17);
+	sys_put_be16(index, packet + 21);
+	sys_put_be16(count, packet + 23);
+	memcpy(packet + LIVE_HEADER_SIZE, live_token, 32);
+	if (len) { memcpy(packet + LIVE_HEADER_SIZE + 32, payload, len); }
+	return LIVE_HEADER_SIZE + 32 + len;
+}
+
+int wifi_live_start(const char *session_id)
+{
+	struct upload_config c;
+	k_mutex_lock(&config_lock, K_FOREVER); c = config; k_mutex_unlock(&config_lock);
+	if (!valid(&c) || strlen(c.token) != 32 || strlen(session_id) != 8) { return -EINVAL; }
+	struct net_if *iface = net_if_get_wifi_sta();
+	struct wifi_iface_status status = {0};
+	if (!iface || net_mgmt(NET_REQUEST_WIFI_IFACE_STATUS, iface, &status, sizeof(status)) ||
+	    status.state < WIFI_STATE_ASSOCIATED || status.state > WIFI_STATE_COMPLETED ||
+	    !net_if_ipv4_get_global_addr(iface, NET_ADDR_PREFERRED)) { return -ENETDOWN; }
+	k_mutex_lock(&live_lock, K_FOREVER);
+	if (live_socket >= 0) { zsock_close(live_socket); live_socket = -1; }
+	memcpy(live_session, session_id, 9);
+	memcpy(live_token, c.token, 33);
+	live_socket = zsock_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+	if (live_socket < 0) { int err = -errno; k_mutex_unlock(&live_lock); return err; }
+	struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(LIVE_PORT)};
+	zsock_inet_pton(AF_INET, c.host, &addr.sin_addr);
+	if (zsock_connect(live_socket, (struct sockaddr *)&addr, sizeof(addr))) {
+		int err = -errno; zsock_close(live_socket); live_socket = -1;
+		k_mutex_unlock(&live_lock); return err;
+	}
+	zsock_fcntl(live_socket, ZVFS_F_SETFL, ZVFS_O_NONBLOCK);
+	uint8_t packet[LIVE_HEADER_SIZE + 32];
+	size_t len = live_packet(packet, LIVE_ANNOUNCE, live_session, 0, 0, 0, 0, NULL, 0);
+	(void)zsock_send(live_socket, packet, len, 0);
+	k_mutex_unlock(&live_lock);
+	return 0;
+}
+
+void wifi_live_frame(const char *session_id, uint32_t sequence, uint32_t timestamp_ms,
+		     const uint8_t *jpeg, size_t jpeg_len)
+{
+	if (!jpeg || !jpeg_len || strcmp(session_id, live_session)) { return; }
+	if (k_mutex_lock(&live_lock, K_NO_WAIT)) { return; }
+	if (live_socket < 0) { k_mutex_unlock(&live_lock); return; }
+	uint16_t count = (uint16_t)((jpeg_len + LIVE_CHUNK - 1) / LIVE_CHUNK);
+	if (!count) { k_mutex_unlock(&live_lock); return; }
+	uint8_t *packet = live_packet_buffer;
+	/* Repeat the authenticated announce before each frame, so a receiver that
+	 * starts late or misses a UDP datagram can still acquire this session. */
+	size_t n = live_packet(packet, LIVE_ANNOUNCE, live_session, sequence, timestamp_ms, 0, 0, NULL, 0);
+	(void)zsock_send(live_socket, packet, n, 0);
+	for (uint16_t i = 0; i < count; i++) {
+		size_t offset = (size_t)i * LIVE_CHUNK;
+		size_t part = MIN(LIVE_CHUNK, jpeg_len - offset);
+		n = live_packet(packet, LIVE_FRAME, live_session, sequence, timestamp_ms, i, count,
+				jpeg + offset, part);
+		if (zsock_send(live_socket, packet, n, 0) < 0) { break; }
+		/* Let the Wi-Fi TX pool drain between UDP fragments. */
+		k_sleep(K_MSEC(1));
+	}
+	k_mutex_unlock(&live_lock);
+}
+
+void wifi_live_stop(const char *session_id)
+{
+	k_mutex_lock(&live_lock, K_FOREVER);
+	if (live_socket >= 0 && !strcmp(session_id, live_session)) {
+		uint8_t packet[LIVE_HEADER_SIZE + 32];
+		size_t len = live_packet(packet, LIVE_STOP, live_session, 0, 0, 0, 0, NULL, 0);
+		for (int i = 0; i < 3; i++) {
+			(void)zsock_send(live_socket, packet, len, 0);
+			k_sleep(K_MSEC(10));
+		}
+		zsock_close(live_socket); live_socket = -1;
+	}
+	k_mutex_unlock(&live_lock);
+}

@@ -20,11 +20,12 @@ target_compile_definitions(app PRIVATE M_PI=3.14159265358979323846)
 
 # Export the signed FOTA image after Zephyr finishes linking and signing.
 if(CONFIG_BOOTLOADER_MCUBOOT AND CONFIG_BUILD_OUTPUT_BIN)
+  set(LABLENS_IMAGE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/images" CACHE PATH "Signed image export directory")
   add_custom_target(export_signed_image ALL
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_SOURCE_DIR}/images"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${LABLENS_IMAGE_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "${PROJECT_BINARY_DIR}/zephyr/${CONFIG_KERNEL_BIN_NAME}.signed.bin"
-      "${CMAKE_CURRENT_SOURCE_DIR}/images/${CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION}.signed.bin"
+      "${LABLENS_IMAGE_DIR}/${CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION}.signed.bin"
     DEPENDS zephyr_final
     VERBATIM)
 endif()

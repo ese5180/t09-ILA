@@ -390,7 +390,7 @@ flag. Upload time grows with recording length; physical throughput is untested.
 Session video (feature/camera)
 ------------------------------
 With ``CONFIG_LABLENS_CAMERA=y`` (default), every session also records the XIAO
-Sense OV2640 camera. Video starts and stops with the microphone (button or
+Sense OV3660 camera. Video starts and stops with the microphone (button or
 ``oido_start``/``oido_stop``) and is saved as ``/SD:/SESSIONS/S*.AVI`` (MJPEG,
 320x240, ``CONFIG_LABLENS_CAMERA_FPS`` = 10). Expect roughly 4-6 MB per minute;
 ``CONFIG_LABLENS_CAMERA_JPEG_QS`` trades size for quality (higher = smaller).
@@ -403,11 +403,10 @@ AVI, appends the ``idx1`` index players use for seeking, and saves
 
 Laptop-side CV prototype
 ------------------------
-The firmware currently records video; it does not run a trained CV model. For a
-first object-and-motion prototype, fine-tune a small Ultralytics YOLO detector
-on ChemEq25, then analyze completed AVIs on the computer. This follows the same
-capture-first, inference-afterward pattern as Oido, without loading another model
-onto the ESP32 or requiring a CV model file on the microSD card.
+The firmware records video and can stream a low-rate live preview; it does not
+run a trained CV model. Ultralytics YOLO runs on the laptop, so no CV model file
+is needed on the ESP32 or microSD card. Completed AVI analysis remains available
+for later review.
 
 Dataset source and scope
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -499,6 +498,50 @@ current firmware's JPEG frames, available RAM, and Zephyr build must be validate
 before moving inference back onto the device. Dataset source and attribution are
 recorded by the download script; downloaded data and trained weights live under
 ``lablens/output/cv`` and should not be committed to Git.
+
+Live ESP32 camera and laptop demo
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+For the Mac demo walkthrough, see `Run the LabLens demo <../DEMO.md>`_.
+
+The live path sends authenticated JPEG fragments over UDP port 8081 while the
+camera continues saving the normal AVI to the microSD card. The laptop runs YOLO
+and serves a local browser UI on port 8080. The displayed detections and
+centroid-motion observations use the ESP32 session clock in milliseconds; they
+are geometric observations, not confirmed actions. The uploaded transcript is
+shown when the session ends and the existing upload completes. GPT insights are
+generated only after clicking the UI button; the selected transcript, CV events,
+and optional protocol text are sent from the laptop to the OpenAI Responses API.
+CV event JSONL and the merged timeline are saved under
+``lablens/output/cv/live/``.
+
+This live preview still requires a working SD card because the current session
+start path opens the AVI on SD before it starts camera capture. It also requires
+the firmware changes in this branch to be built and flashed. Join the ESP32 and
+laptop to the same 2.4 GHz hotspot, run ``wifi_test`` on the board, then start
+the host app from the repository root using the Python environment where
+``ultralytics`` and ``opencv-python`` are installed. Set ``OPENAI_API_KEY``
+before launching to enable summary generation::
+
+    export OPENAI_API_KEY="YOUR_API_KEY"
+
+Then run the app with the trained weights::
+
+    python lablens/tools/lablens_live_demo.py --model lablens/output/cv/training/chemeq25-yolo11n/weights/best.pt
+
+Open ``http://127.0.0.1:8080`` on the laptop. The app uses
+``gpt-6.2-sol`` by default, or ``--model-name`` / ``OPENAI_MODEL`` to choose a
+different API model. The API key stays on the laptop and is never sent to the
+ESP32 or browser. To run camera preview without CV while the model is unavailable,
+omit ``--model``. Stop the app with ``Ctrl+C``. Keep this terminal open
+through recording and post-session transcript upload.
+
+Run ``wifi_setup`` with the laptop's hotspot IPv4 address and the receiver token
+as described above, then run ``wifi_test``. The live stream uses the same saved
+token and requires its default 32-character generated form. The browser UI only
+accepts local-loopback clients; the device's upload endpoint remains
+token-authenticated. Allow inbound Python traffic on TCP 8080 and UDP 8081 in
+the laptop firewall if prompted. A stopped recording sends a best-effort UDP
+stop marker; missed preview packets do not affect the AVI or transcript upload.
 
 Memory: three 115 KB frame buffers (about 0.35 MB) are allocated from PSRAM at the
 first session, after Oido has loaded. If they don't fit, the board prints
