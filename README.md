@@ -18,7 +18,7 @@ https://github.com/ese5180/t09-ILA
 
 ### Description
 
-Magic Hands helps researchers reconstruct experimental decisions that are easy to lose between bench work and writing up results. Its purpose is to reduce documentation effort and make deviations easier to review when troubleshooting or repeating an experiment.
+LabLens helps researchers reconstruct experimental decisions that are easy to lose between bench work and writing up results. Its purpose is to reduce documentation effort and make deviations easier to review when troubleshooting or repeating an experiment.
 
 ### Product Function
 
