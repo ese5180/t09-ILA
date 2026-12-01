@@ -184,14 +184,61 @@ button-triggered sessions into output/transcripts on the PC.
 
 D0 and D1 avoid the camera, microphone, and SD pins in this board configuration.
 
-Upload indicator and recording duration
---------------------------------------
+Busy indicator, upload pause button and recording duration
+--------------------------------------------------------
 With power disconnected, wire D3 / GPIO4 through a 330 ohm resistor to a second
-LED's anode; connect its cathode to GND. This LED is on during each completed
-file's upload attempt (including connection and acknowledgement), and off on
-success or failure. It stays off during live preview and transcription. D1
-continues to indicate microphone recording. UART prints ``Upload: START`` and
-``Upload: END`` with the result code; zero means success.
+LED's anode; connect its cathode to GND. Add a normally-open momentary button
+between D4 / GPIO5 and GND (internal pull-up, no external resistor required).
+D2 / GPIO3 is deliberately left unused because it is a strapping pin. Header
+I2C0 is disabled to free D4; the camera still uses I2C1.
+
+* Both LEDs off: idle and ready to record.
+* D1 on: recording. Press D0 again to stop.
+* D3 on: starting, finalizing SD files, transcribing, or uploading. Wait until
+  it goes off before starting another recording. It also indicates startup faults
+  that prevent recording; use ``oido_status`` to identify the state.
+* Press D4 once to pause automatic file uploads. If an upload is active, it
+  cancels at a safe checkpoint, closes the files/sockets and returns to idle.
+  Wait for D3 to turn off before pressing D0. Pausing does not abort capture
+  or transcription; those must finish first.
+* While paused, new sessions still save to SD and transcribe in edge mode, but
+  skip automatic file uploads. Press D4 again to enable uploads and retry the
+  backlog when idle. Uploads start enabled after reboot.
+
+Serial equivalents are ``upload_pause`` and ``upload_resume``.
+``sd_upload_pending`` also enables uploads and schedules a retry on the session
+worker without blocking the UART shell. ``oido_status`` shows the upload mode.
+An interrupted file retains its SD original and is retried from the beginning;
+only successful acknowledged uploads receive a receipt. Live UDP preview is
+separate from file uploads and can still operate during recording. UART prints
+``Upload: START`` and ``Upload: END`` with the result code; zero means success.
+
+GPIO self-test while idle::
+
+    oido_status
+    wiring_test
+
+The serial console prints each GPIO's initialization result, debounced press and
+release, LED commands and Oido state transitions. The wiring test lights D1 and
+D3 individually for 1.5 seconds each, then waits up to 20 seconds for a full
+press/release of both buttons. Button actions are suppressed during the test;
+it returns to idle without changing the upload mode. Observe the LEDs yourself
+because GPIO output commands do not prove that the physical LEDs are lighting.
+The upload log also shows file size, acknowledged AVI bytes/percentage (at most
+about every two seconds, plus completion), pause/cleanup and receipt-scan results.
+Oido reports a transcription heartbeat every three seconds, including model
+loading/initialization, audio scanned versus total, decoded segment count, and
+whether speech inference is active. This is scanned-audio progress rather than
+an ETA or completion percentage; final decoding can continue after 100 percent.
+``oido_status`` also reports the current transcription progress.
+See DEMO.md for the full end-to-end test sequence.
+
+The live dashboard receives best-effort device-state heartbeats every two
+seconds and on state/pause changes, independent of JPEG preview. It uses the
+existing UDP 8081 receiver and upload token, and the same preview worker stack;
+it never waits for a status acknowledgement or attempts to reconnect Wi-Fi.
+The dashboard marks status stale after eight seconds without an update.
+Restart the laptop live demo after flashing the updated firmware.
 
 There is no 20-second session timer. Camera progress prints every ten seconds;
 increasing frame/byte counts mean SD capture continues even if preview freezes.
@@ -639,6 +686,23 @@ and optional protocol text are sent from the laptop to the selected Claude or
 OpenAI API.
 CV event JSONL and the merged timeline are saved under
 ``lablens/output/cv/live/``.
+
+Live CV confidence policy
+-------------------------
+The trained ChemEq25 YOLO11n validation F1-confidence curve peaks at F1 0.97
+at confidence 0.541. F1 balances precision and recall, so the live dashboard
+uses 0.55 as its confirmation threshold. The training plot is saved under
+``lablens/output/cv/training/chemeq25-yolo11n/BoxF1_curve.png``. On the preview
+and timestamped event list, green means a qualifying current score, at least
+three qualifying observations for the same track and label in the last five
+processed frames, and an observed mean of at least 0.55. Yellow means tentative;
+red means a score below 0.55 (candidates below 0.25 are filtered by the detector).
+Motion uses the weaker of the two endpoint confirmation levels. The displayed
+minimum/maximum and mean are summaries of observed detector scores, not a
+statistical confidence interval. Only green detection observations count in
+transcript windows, and only green CV events are sent to the AI summary; all
+events are retained in the local JSONL log. Validate the policy on actual
+camera footage before interpreting the validation F1 as deployed performance.
 
 This live preview still requires a working SD card because the current session
 start path opens the AVI on SD before it starts camera capture. It also requires

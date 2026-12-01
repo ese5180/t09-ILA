@@ -57,11 +57,89 @@ If the hotspot itself changed, reset the board after saving and reconnect minite
 
 ## 3. Perform one recording
 
+### Isolated wiring test (before recording)
+
+After flashing the current firmware, wait for `Session: idle; ready for next recording`. In the serial terminal run `oido_status` and check that D0, D1, D3 and D4 all report initialized OK. Run:
+
+```text
+wiring_test
+```
+
+1. Watch D1 light for 1.5 seconds, turn off, then D3 light for 1.5 seconds and turn off. Verify the physical LEDs match the serial `GPIO: ... ON/OFF` messages. A GPIO success message alone cannot establish that an LED is wired correctly.
+2. At the prompt, press and release D0 and D4 once each within 20 seconds. Hold each for more than 40 ms. Expect `GPIO: D0 record button PRESSED/RELEASED`, `GPIO: D4 upload button PRESSED/RELEASED` and `Wiring test: D0 press/release PASS; D4 press/release PASS`.
+3. Neither button should record or change the upload mode during this isolated test. It exits automatically, restoring idle and turning both LEDs off. If a button fails, power off and check that it connects the correct pin to GND only when pressed. If an LED does not light, check polarity, its 330-ohm series resistor, pin assignment and common ground.
+
+### End-to-end recording test
+
+#### CV confirmation and confidence range
+
+The trained ChemEq25 YOLO11n model's validation `BoxF1_curve.png` reports
+an all-class peak F1 of 0.97 at confidence 0.541 (F1 is the harmonic mean
+of precision and recall). This is why the live demo uses 0.55 as its
+confirmation threshold, not an arbitrary 0.9 cutoff. The plot is saved at
+`lablens/output/cv/training/chemeq25-yolo11n/BoxF1_curve.png` by training.
+It describes validation data, not measured accuracy on the XIAO camera.
+
+| Indicator | Rule |
+|---|---|
+| Green check | Current score ≥ 0.55, same class and track ID qualifies in at least 3 of the last 5 processed frames, and observed mean ≥ 0.55 |
+| Yellow question mark | Current score ≥ 0.55 but insufficient track history, low mean, or no track ID |
+| Red cross | Current score below 0.55 (model candidates below 0.25 are filtered out) |
+
+The preview shows a colored box and icon, score, mean and min–max confidence
+range over the observed frames, plus the number of qualifying frames out of
+five. The timestamped detection and motion rows show the same information;
+motion is never stronger than its weaker endpoint and uses a colored arrow
+in the preview. A movement is a change in image position, not proof of a
+physical lab action. The range is descriptive, **not a statistical confidence
+interval or a calibrated probability**. Only confirmed CV events contribute
+to transcript detection counts and AI summaries; all three categories remain
+in the timestamped evidence log for inspection.
+
+To test, hold a labeled piece of equipment steadily in the camera view until
+its detection turns green, move it to see a motion arrow, then obscure it or
+show it briefly to see tentative/rejected observations. The five-frame window
+counts processed frames, not raw camera frames. Validate on labeled real
+LabLens footage before adjusting the threshold or making accuracy claims.
+
+The live dashboard now has a **Device status** panel. It shows the board's
+actual Oido state and whether file uploads are enabled or paused (independent
+of the camera preview). Flash the latest firmware, restart the live demo and
+run `wifi_test`; an idle board should appear as **Idle — Ready to record**.
+Press D0, stop, then pause with D4 during a large upload. Confirm the panel
+shows Recording, Finalizing/Transcribing, Uploading, Pausing uploads, and finally
+Idle with uploads paused. Press D4 again to show Uploading and later Idle with
+uploads enabled. Unplug only once idle; after about eight seconds without a
+heartbeat the panel must report offline/stale rather than ready. The status
+packets use the existing authenticated UDP connection on port 8081.
+
 1. Point the ESP32 camera at a well-lit bench. In the dashboard’s optional protocol field, enter “Show the glass rod, move it left, then put it down.”
 2. Press the external recording button once. Check that the LED lights, the serial console says **live preview active**, and waving in front of the lens changes the browser image. Preview uses UDP 8081, separate from the HTTP connection checked by wifi_test.
 3. Hold the object in view for a few seconds, move it slowly, and narrate for 15–20 seconds. Look for a label, detector score, and timestamp. A label can be wrong; show the image alongside it.
 4. Press the button once to stop. Leave the board and receiver running. Watch for **Camera saved** with a nonzero frame count, **transcription complete**, and **Wi-Fi uploaded** for the matching TXT. The transcript panel should show recognized speech and counts of object detections within each time window. Repeated detections can be the same object across frames. Video uploads happen after transcripts and can include older pending sessions.
 5. Open **Recording history ↗** or http://127.0.0.1:8080/history to read uploaded transcripts and download received media. The **Video upload progress** panel updates automatically while chunks arrive, shows received bytes and the total, and adds a download link when validation finishes. If data stops arriving and the board reports an error, retry with `sd_upload_pending` after processing finishes. The page lists laptop copies. In the current edge transcription mode WAV stays on SD. An AVI can also remain on SD if its upload failed.
+
+### Record several sessions without waiting for uploads
+
+Wire the existing recording button to D0/GPIO1 and its LED to D1/GPIO2. Add a busy LED on D3/GPIO4 (330 ohm series resistor, cathode to GND) and a normally-open pause/resume button between D4/GPIO5 and GND. Disconnect power before wiring; leave D2/GPIO3 unused. See [firmware wiring instructions](lablens/README.rst).
+
+1. Start and stop a recording with D0. D1 turns off when microphone capture ends; D3 lights while finalizing, transcribing or uploading.
+2. Once uploads start, press D4. Expect `Uploads: PAUSE requested`, followed by cleanup and `Oido: idle` from `oido_status`. D3 turns off when the board is genuinely ready. Do not reset during cleanup.
+3. Record another session with D0. While uploads are paused, sessions remain on SD and automatic file upload is skipped; edge transcription still runs if enabled.
+4. Repeat as needed. Press D4 again while idle to upload the backlog, or enter `upload_resume`. D3 stays on until the queue finishes or an upload fails. If interrupted, retry starts from the beginning of the unfinished file; completed receipts are preserved.
+5. Verify multiple session WAV/AVI/TXT files with `sd_ls /SD:/SESSIONS`, then check the receiver history after resuming. Test pausing once during a large AVI upload and verify a subsequent recording succeeds before resuming.
+
+Expected serial trace: `State: idle -> starting`, `GPIO: D1 record LED ON`, `State: starting -> listening`, then `State: listening -> stopping`, `GPIO: D3 busy LED ON`, `GPIO: D1 record LED OFF`, `Camera saved`, `OIDO_SESSION_END ok`, `State: ... -> uploading`, `Upload: START` and acknowledged AVI byte counts. A pause during transfer produces `Upload: PAUSED`, `Uploads: cleanup complete` and `State: uploading -> idle`. Wait for the D3 OFF message and `oido_status` reporting idle before recording again. After resuming, expect `Upload: END ... (0)`, `Wi-Fi uploaded`, and the scan's acknowledged/newly uploaded counts. Completed `.OK`/`.VOK` receipts remain on SD.
+
+While Oido is loading the model or transcribing, the serial console reports a
+heartbeat every three seconds. For example, `Oido: still transcribing; scanned
+32.000/100.000 s audio (32%), 4 segments emitted, decoding speech, elapsed 22 s`.
+The percentage is the saved audio scanned, not a wall-clock ETA or a guarantee
+that inference is finished; final decoding can continue after 100%. Run
+`oido_status` for a progress snapshot at any time. Upload pause does not cancel
+transcription, so wait until Oido reaches idle.
+
+The UART commands `upload_pause`, `upload_resume` and `oido_status` work without the additional button. `sd_upload_pending` is now an alias for enabling uploads and scheduling the retry asynchronously. The pause flag resets on reboot. Live preview remains enabled independently of file upload.
 
 ## 4. Optional Claude AI summary
 

@@ -394,12 +394,14 @@ SHELL_CMD_ARG_REGISTER(sd_clear_sessions, NULL, "Permanently delete sessions: sd
 static int upload_pending_pass(bool text_only)
 {
     int first_error = 0;
+    unsigned acknowledged = 0, uploaded = 0;
     struct fs_dir_t dir;
     struct fs_dirent entry, receipt_info;
     fs_dir_t_init(&dir);
     int err = fs_opendir(&dir, DIRECTORY);
     if (err) { return err; }
     while (!(err = fs_readdir(&dir, &entry)) && entry.name[0]) {
+        if (wifi_upload_is_paused()) { err = -ECANCELED; break; }
         if (!session_name(&entry)) { continue; }
         if (text_only != (strcmp(entry.name + 8, ".TXT") == 0)) { continue; }
         bool audio = !strcmp(entry.name + 8, ".WAV");
@@ -409,7 +411,7 @@ static int upload_pending_pass(bool text_only)
         char path[40], receipt[40], tail[96];
         snprintf(path, sizeof(path), DIRECTORY "/%s", entry.name);
         receipt_path(receipt, sizeof(receipt), path);
-        if (!fs_stat(receipt, &receipt_info)) { continue; }
+        if (!fs_stat(receipt, &receipt_info)) { acknowledged++; continue; }
         struct fs_file_t file;
         fs_file_t_init(&file);
         err = fs_open(&file, path, FS_O_READ);
@@ -442,9 +444,12 @@ static int upload_pending_pass(bool text_only)
         err = fs_open(&file, receipt, FS_O_CREATE | FS_O_WRITE);
         if (!err) { err = fs_close(&file); }
         if (err) { break; }
+        uploaded++;
         printk("Wi-Fi uploaded: %s\n", path);
     }
     fs_closedir(&dir);
+    printk("Uploads: %s scan ended; %u already acknowledged, %u newly uploaded, result=%d\n",
+           text_only ? "transcript" : "media", acknowledged, uploaded, err ? err : first_error);
     return err ? err : first_error;
 }
 static int upload_pending(void)
@@ -457,14 +462,9 @@ static int upload_pending(void)
 int transcript_upload_pending(void)
 {
     k_mutex_lock(&storage_lock, K_FOREVER);
-    int err = active || processing ? -EBUSY : upload_pending();
+    printk("Uploads: checking SD for completed pending files\n");
+    int err = wifi_upload_is_paused() ? -ECANCELED : active || processing ? -EBUSY : upload_pending();
     k_mutex_unlock(&storage_lock);
+    printk("Uploads: cleanup complete; result=%d%s\n", err, err == -ECANCELED ? " (paused)" : "");
     return err;
 }
-static int cmd_sd_upload(const struct shell *sh, size_t argc, char **argv)
-{
-    int err = transcript_upload_pending();
-    shell_print(sh, "Upload retry result: %d", err);
-    return err;
-}
-SHELL_CMD_ARG_REGISTER(sd_upload_pending, NULL, "Retry completed sessions (text, audio, video) not yet acknowledged", cmd_sd_upload, 1, 0);

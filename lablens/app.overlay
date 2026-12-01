@@ -46,6 +46,9 @@
         session_button: session_button {
             gpios = <&gpio0 1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
         };
+        upload_pause_button: upload_pause_button {
+            gpios = <&gpio0 5 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+        };
     };
     session_leds {
         compatible = "gpio-leds";
@@ -57,6 +60,9 @@
         };
     };
 };
+
+/* D4/GPIO5 is the pause button; the camera uses I2C1, not the header I2C0. */
+&i2c0 { status = "disabled"; };
 
 // turns on built-in wifi radio
 &wifi { status = "okay"; };

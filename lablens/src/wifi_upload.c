@@ -14,8 +14,6 @@
 #include <zephyr/settings/settings.h>
 #include <zephyr/shell/shell.h>
 #include <zephyr/drivers/hwinfo.h>
-#include <zephyr/drivers/gpio.h>
-#include <zephyr/init.h>
 #include <zephyr/multi_heap/shared_multi_heap.h>
 #include <zephyr/sys/byteorder.h>
 #include "wifi_upload.h"
@@ -45,19 +43,33 @@ K_SEM_DEFINE(live_ready, 0, 1);
 K_THREAD_STACK_DEFINE(live_stack, 3072);
 static struct k_thread live_thread;
 static void live_worker(void *a, void *b, void *c);
-static const struct gpio_dt_spec upload_led = GPIO_DT_SPEC_GET(DT_NODELABEL(upload_led), gpios);
-static bool upload_led_ready;
 K_MUTEX_DEFINE(upload_lock);
+static atomic_t upload_paused;
+static atomic_t device_state;
 
-static int upload_led_init(void)
+void wifi_status_start(void)
 {
-    int err = gpio_is_ready_dt(&upload_led) ?
-        gpio_pin_configure_dt(&upload_led, GPIO_OUTPUT_INACTIVE) : -ENODEV;
-    upload_led_ready = !err;
-    if (err) { printk("Upload LED: initialization failed (%d)\n", err); }
-    return 0;
+    /* Reuse the existing preview worker/stack even between recordings. */
+    k_thread_create(&live_thread, live_stack, K_THREAD_STACK_SIZEOF(live_stack),
+                    live_worker, NULL, NULL, NULL, 9, 0, K_NO_WAIT);
 }
-SYS_INIT(upload_led_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
+
+void wifi_status_set_state(int state)
+{
+    atomic_set(&device_state, state);
+    k_sem_give(&live_ready);
+}
+
+void wifi_upload_set_paused(bool paused)
+{
+    atomic_set(&upload_paused, paused);
+    k_sem_give(&live_ready);
+}
+
+bool wifi_upload_is_paused(void)
+{
+    return atomic_get(&upload_paused) != 0;
+}
 
 static struct upload_config {
     char ssid[33], password[64], host[16], token[65];
@@ -129,8 +141,9 @@ static void wifi_debug_event(struct net_mgmt_event_callback *cb, uint64_t event,
     }
 }
 
-static int connect_hotspot(const struct upload_config *c)
+static int connect_hotspot(const struct upload_config *c, bool cancellable)
 {
+    if (cancellable && wifi_upload_is_paused()) { return -ECANCELED; }
     struct net_if *iface = net_if_get_wifi_sta();
     if (!iface) { printk("Wi-Fi debug: station interface unavailable\n"); return -ENODEV; }
     if (!wifi_debug_registered) {
@@ -155,6 +168,10 @@ static int connect_hotspot(const struct upload_config *c)
     net_dhcpv4_start(iface);
     int previous_state = -1;
     for (int i = 0; i < 100; i++) {
+        if (cancellable && wifi_upload_is_paused()) {
+            net_mgmt(NET_REQUEST_WIFI_DISCONNECT, iface, NULL, 0);
+            return -ECANCELED;
+        }
         status.state = WIFI_STATE_UNKNOWN;
         int status_err = net_mgmt(NET_REQUEST_WIFI_IFACE_STATUS, iface, &status, sizeof(status));
         struct net_in_addr *ip = net_if_ipv4_get_global_addr(iface, NET_ADDR_PREFERRED);
@@ -194,11 +211,12 @@ SHELL_CMD_ARG_REGISTER(wifi_status, NULL, "Show Wi-Fi IP and receiver without se
 /* Large uploads outrun the small TX buffer pool (NET_BUF_TX_COUNT). Zephyr then
  * fails the send with ENOBUFS/ENOMEM/EAGAIN instead of blocking, so wait for the
  * pool to drain and retry; give up only after 15 s without any progress. */
-static int send_all(int sock, const char *buf, size_t len)
+static int send_all(int sock, const char *buf, size_t len, bool cancellable)
 {
     int64_t stalled_since = 0;
     while (len) {
-        int n = zsock_send(sock, buf, len, 0);
+        if (cancellable && wifi_upload_is_paused()) { return -ECANCELED; }
+        int n = zsock_send(sock, buf, len, cancellable ? ZSOCK_MSG_DONTWAIT : 0);
         if (n > 0) {
             buf += n; len -= n;
             stalled_since = 0;
@@ -214,8 +232,9 @@ static int send_all(int sock, const char *buf, size_t len)
 }
 
 /* TCP connection to the receiver; nonblocking connect bounds an unreachable computer. */
-static int open_receiver(const struct upload_config *c, int *out)
+static int open_receiver(const struct upload_config *c, int *out, bool cancellable)
 {
+    if (cancellable && wifi_upload_is_paused()) { return -ECANCELED; }
     int sock = zsock_socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (sock < 0) { return -errno; }
     struct zsock_timeval timeout = {.tv_sec = 8};
@@ -229,8 +248,15 @@ static int open_receiver(const struct upload_config *c, int *out)
         if (errno != EINPROGRESS) { err = -errno; }
         else {
             struct zsock_pollfd pollfd = {.fd = sock, .events = ZSOCK_POLLOUT};
-            if (zsock_poll(&pollfd, 1, 8000) <= 0) { err = -ETIMEDOUT; }
-            else {
+            int64_t deadline = k_uptime_get() + 8000;
+            int ready = 0;
+            do {
+                if (cancellable && wifi_upload_is_paused()) { err = -ECANCELED; break; }
+                ready = zsock_poll(&pollfd, 1, 100);
+                if (ready < 0) { err = -errno; break; }
+            } while (!ready && k_uptime_get() < deadline);
+            if (!err && !ready) { err = -ETIMEDOUT; }
+            if (!err) {
                 int error = 0; socklen_t len = sizeof(error);
                 if (zsock_getsockopt(sock, SOL_SOCKET, SO_ERROR, &error, &len)) { err = -errno; }
                 else { err = -error; }
@@ -244,12 +270,19 @@ static int open_receiver(const struct upload_config *c, int *out)
 }
 
 /* Reads the HTTP status line; returns the status code or a negative error. */
-static int read_status(int sock)
+static int read_status(int sock, bool cancellable, int timeout_ms)
 {
     char line[64];
     size_t used = 0;
+    int64_t deadline = k_uptime_get() + timeout_ms;
     while (used < sizeof(line) - 1) {
-        int n = zsock_recv(sock, line + used, 1, 0);
+        if (cancellable && wifi_upload_is_paused()) { return -ECANCELED; }
+        int n = zsock_recv(sock, line + used, 1, ZSOCK_MSG_DONTWAIT);
+        if (n < 0 && errno == EAGAIN) {
+            if (k_uptime_get() >= deadline) { return -ETIMEDOUT; }
+            k_sleep(K_MSEC(20));
+            continue;
+        }
         if (n <= 0) { return n ? -errno : -EIO; }
         if (line[used++] == '\n') { break; }
     }
@@ -272,10 +305,11 @@ static int upload_video(const struct upload_config *c, const char *device, const
                         struct fs_file_t *file, unsigned total)
 {
     char buffer[512];
+    int64_t next_report = 0;
     for (unsigned offset = 0; offset < total;) {
         unsigned length = MIN(4096U, total - offset);
         int sock;
-        int err = open_receiver(c, &sock);
+        int err = open_receiver(c, &sock, true);
         if (err) {
             printk("Wi-Fi: %s connect at %u/%u failed (%d)\n", name, offset, total, err);
             return err;
@@ -293,12 +327,12 @@ static int upload_video(const struct upload_config *c, const char *device, const
             "PUT /upload/%s/%s HTTP/1.1\r\nHost: %s:8080\r\nAuthorization: Bearer %s\r\n"
             "Content-Range: bytes %u-%u/%u\r\nContent-Length: %u\r\nConnection: close\r\n\r\n",
             device, name, c->host, c->token, offset, offset + length - 1, total, length);
-        err = n < 0 || n >= sizeof(buffer) ? -EOVERFLOW : send_all(sock, buffer, n);
+        err = n < 0 || n >= sizeof(buffer) ? -EOVERFLOW : send_all(sock, buffer, n, true);
         if (err) { printk("Wi-Fi: %s header at %u/%u failed (%d)\n", name, offset, total, err); }
         for (unsigned left = length; left && !err;) {
             ssize_t got = fs_read(file, buffer, MIN(left, sizeof(buffer)));
             if (got <= 0) { err = got ? got : -EIO; break; }
-            err = send_all(sock, buffer, got);
+            err = send_all(sock, buffer, got, true);
             if (err) { printk("Wi-Fi: %s body at %u/%u failed (%d)\n", name, offset + length - left, total, err); }
             left -= got;
             k_sleep(K_MSEC(2));
@@ -306,7 +340,7 @@ static int upload_video(const struct upload_config *c, const char *device, const
         if (!err) {
             struct zsock_timeval timeout = {.tv_sec = 60};
             zsock_setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-            int status = read_status(sock);
+            int status = read_status(sock, true, 60000);
             int expected = offset + length == total ? 201 : 200;
             err = status == expected ? 0 : status < 0 ? status : -EPROTO;
             if (err) { printk("Wi-Fi: %s ACK at %u/%u returned %d (expected %d)\n", name, offset, total, status, expected); }
@@ -314,20 +348,27 @@ static int upload_video(const struct upload_config *c, const char *device, const
         zsock_close(sock);
         if (err) { return err; }
         offset += length;
+        if (offset == total || k_uptime_get() >= next_report) {
+            printk("Upload: %s acknowledged %u/%u bytes (%u%%)\n",
+                   name, offset, total, (unsigned)((uint64_t)offset * 100 / total));
+            next_report = k_uptime_get() + 2000;
+        }
     }
     return 0;
 }
 
 static int upload_file(const char *path)
 {
+    if (wifi_upload_is_paused()) { return -ECANCELED; }
     struct upload_config c;
     k_mutex_lock(&config_lock, K_FOREVER); c = config; k_mutex_unlock(&config_lock);
     if (!valid(&c)) { printk("Wi-Fi: configure wifi_setup before uploading\n"); return -ENOENT; }
-    int err = connect_hotspot(&c);
+    int err = connect_hotspot(&c, true);
     if (err) { return err; }
     struct fs_dirent info;
     err = fs_stat(path, &info);
     if (err) { return err; }
+    printk("Upload: file size %u bytes\n", (unsigned)info.size);
     const char *name = strrchr(path, '/') + 1;
     const char *dot = strrchr(name, '.');
     bool audio = dot && !strcmp(dot, ".WAV");
@@ -345,7 +386,7 @@ static int upload_file(const char *path)
         return err;
     }
     int sock;
-    err = open_receiver(&c, &sock);
+    err = open_receiver(&c, &sock, true);
     if (err) { fs_close(&file); return err; }
     char buffer[1024];
     int n = snprintf(buffer, sizeof(buffer),
@@ -354,15 +395,25 @@ static int upload_file(const char *path)
         "Content-Length: %u\r\nConnection: close\r\n\r\n",
         device, name, c.host, c.token,
         video ? "video/x-msvideo" : audio ? "audio/wav" : "text/plain", (unsigned)info.size);
-    err = n >= sizeof(buffer) ? -EOVERFLOW : send_all(sock, buffer, n);
+    err = n >= sizeof(buffer) ? -EOVERFLOW : send_all(sock, buffer, n, true);
     ssize_t r = 0;
-    while (!err && (r = fs_read(&file, buffer, sizeof(buffer))) > 0) { err = send_all(sock, buffer, r); }
+    size_t sent = 0;
+    int64_t next_report = 0;
+    while (!err && (r = fs_read(&file, buffer, sizeof(buffer))) > 0) {
+        err = send_all(sock, buffer, r, true);
+        if (err) { break; }
+        sent += r;
+        if (sent == info.size || k_uptime_get() >= next_report) {
+            printk("Upload: %s sent %u/%u bytes\n", name, (unsigned)sent, (unsigned)info.size);
+            next_report = k_uptime_get() + 2000;
+        }
+    }
     if (!err && r < 0) { err = r; }
     if (!err) {
         /* Large audio/video files are hashed and synced on the PC before it replies. */
         struct zsock_timeval timeout = {.tv_sec = audio || video ? 60 : 8};
         zsock_setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-        int status = read_status(sock);
+        int status = read_status(sock, true, audio || video ? 60000 : 8000);
         if (status < 0) { err = status; }
         else if (status != 200 && status != 201) {
             printk("Wi-Fi: receiver rejected %s with HTTP %d\n", name, status);
@@ -376,11 +427,9 @@ static int upload_file(const char *path)
 int wifi_upload_file(const char *path)
 {
     k_mutex_lock(&upload_lock, K_FOREVER);
-    /* One cleanup path turns the indicator off on success and every failure. */
-    if (upload_led_ready) { gpio_pin_set_dt(&upload_led, 1); }
     printk("Upload: START %s\n", path);
     int err = upload_file(path);
-    if (upload_led_ready) { gpio_pin_set_dt(&upload_led, 0); }
+    if (err == -ECANCELED) { printk("Upload: PAUSED %s; transfer closed, original on SD\n", path); }
     printk("Upload: END %s (%d)\n", path, err);
     k_mutex_unlock(&upload_lock);
     return err;
@@ -390,14 +439,14 @@ int wifi_upload_file(const char *path)
 static int http_get(const struct upload_config *c, const char *target, bool auth)
 {
     int sock;
-    int err = open_receiver(c, &sock);
+    int err = open_receiver(c, &sock, false);
     if (err) { return err; }
     char request[192];
     int n = snprintf(request, sizeof(request),
         "GET %s HTTP/1.1\r\nHost: %s:8080\r\n%s%s%sConnection: close\r\n\r\n",
         target, c->host, auth ? "Authorization: Bearer " : "", auth ? c->token : "", auth ? "\r\n" : "");
-    err = n >= sizeof(request) ? -EOVERFLOW : send_all(sock, request, n);
-    if (!err) { err = read_status(sock); }
+    err = n >= sizeof(request) ? -EOVERFLOW : send_all(sock, request, n, false);
+    if (!err) { err = read_status(sock, false, 8000); }
     zsock_close(sock);
     return err;
 }
@@ -409,7 +458,7 @@ static int cmd_wifi_test(const struct shell *sh, size_t argc, char **argv)
     if (!valid(&c)) { shell_error(sh, "1/4 FAIL: no saved settings; run wifi_setup"); return -ENOENT; }
     shell_print(sh, "1/4 OK: settings for \"%s\", receiver %s:8080", c.ssid, c.host);
     shell_print(sh, "2/4 Joining hotspot (up to 25 s)...");
-    int err = connect_hotspot(&c);
+    int err = connect_hotspot(&c, false);
     if (err) {
         shell_error(sh, "2/4 FAIL (%d): no association or IP. Check the exact SSID (iPhone names use a curly '), "
                     "password, Maximize Compatibility, and keep the Personal Hotspot screen open.", err);
@@ -460,6 +509,45 @@ static size_t live_packet(uint8_t *packet, uint8_t type, const char *session_id,
 	return LIVE_HEADER_SIZE + 32 + len;
 }
 
+/* Best-effort authenticated status heartbeat on the existing UDP port.
+ * LLST | token[32] | state:u8 | paused:u8 | uptime:u32 BE | device_id[32].
+ * No reconnects, retries, new thread or additional persistent socket. */
+static void send_device_status(int state, bool paused)
+{
+    struct upload_config c;
+    if (k_mutex_lock(&config_lock, K_NO_WAIT)) { return; }
+    c = config;
+    k_mutex_unlock(&config_lock);
+    if (!valid(&c) || strlen(c.token) != 32) { return; }
+    struct net_if *iface = net_if_get_wifi_sta();
+    if (!iface || !net_if_ipv4_get_global_addr(iface, NET_ADDR_PREFERRED)) { return; }
+    struct wifi_iface_status status = {0};
+    if (net_mgmt(NET_REQUEST_WIFI_IFACE_STATUS, iface, &status, sizeof(status)) ||
+        status.state < WIFI_STATE_ASSOCIATED || status.state > WIFI_STATE_COMPLETED) { return; }
+
+    uint8_t packet[74] = {0};
+    memcpy(packet, "LLST", 4);
+    memcpy(packet + 4, c.token, 32);
+    packet[36] = state;
+    packet[37] = paused;
+    sys_put_be32(k_uptime_get_32(), packet + 38);
+    char id[33] = {0};
+    if (device_id(id)) { return; }
+    memcpy(packet + 42, id, strlen(id));
+
+    if (live_socket >= 0) {
+        (void)zsock_send(live_socket, packet, sizeof(packet), ZSOCK_MSG_DONTWAIT);
+        return;
+    }
+    int sock = zsock_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (sock < 0) { return; }
+    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(LIVE_PORT)};
+    zsock_inet_pton(AF_INET, c.host, &addr.sin_addr);
+    (void)zsock_sendto(sock, packet, sizeof(packet), ZSOCK_MSG_DONTWAIT,
+                     (struct sockaddr *)&addr, sizeof(addr));
+    zsock_close(sock);
+}
+
 int wifi_live_start(const char *session_id)
 {
 	if (atomic_get(&live_worker_running)) { return -EBUSY; }
@@ -491,10 +579,7 @@ int wifi_live_start(const char *session_id)
 	}
 	live_pending = false;
 	live_retry_after = 0;
-	k_sem_reset(&live_ready);
 	atomic_set(&live_worker_running, 1);
-	k_thread_create(&live_thread, live_stack, K_THREAD_STACK_SIZEOF(live_stack),
-			live_worker, NULL, NULL, NULL, 7, 0, K_NO_WAIT);
 	uint8_t packet[LIVE_HEADER_SIZE + 32];
 	size_t len = live_packet(packet, LIVE_ANNOUNCE, live_session, 0, 0, 0, 0, NULL, 0);
 	(void)zsock_send(live_socket, packet, len, 0);
@@ -532,6 +617,7 @@ static void live_send_frame(void)
 	size_t n = live_packet(packet, LIVE_ANNOUNCE, live_session, sequence, timestamp_ms, 0, 0, NULL, 0);
 	(void)zsock_send(live_socket, packet, n, 0);
 	for (uint16_t i = 0; i < count; i++) {
+		if (!atomic_get(&live_worker_running)) { break; }
 		size_t offset = (size_t)i * LIVE_CHUNK;
 		size_t part = MIN(LIVE_CHUNK, jpeg_len - offset);
 		n = live_packet(packet, LIVE_FRAME, live_session, sequence, timestamp_ms, i, count,
@@ -550,9 +636,20 @@ static void live_send_frame(void)
 
 static void live_worker(void *a, void *b, void *c)
 {
-	while (atomic_get(&live_worker_running)) {
-		k_sem_take(&live_ready, K_FOREVER);
+	int previous_state = -1;
+	bool previous_paused = false;
+	int64_t next_status = 0;
+	for (;;) {
+		k_sem_take(&live_ready, K_MSEC(2000));
 		k_mutex_lock(&live_lock, K_FOREVER);
+		int state = atomic_get(&device_state);
+		bool paused = wifi_upload_is_paused();
+		if (state != previous_state || paused != previous_paused || k_uptime_get() >= next_status) {
+			send_device_status(state, paused);
+			previous_state = state;
+			previous_paused = paused;
+			next_status = k_uptime_get() + 2000;
+		}
 		if (atomic_get(&live_worker_running) && live_pending) { live_send_frame(); }
 		live_pending = false;
 		k_mutex_unlock(&live_lock);
@@ -564,9 +661,11 @@ void wifi_live_stop(const char *session_id)
 	if (strcmp(session_id, live_session)) { return; }
 	if (atomic_cas(&live_worker_running, 1, 0)) {
 		k_sem_give(&live_ready);
-		k_thread_join(&live_thread, K_FOREVER);
 	}
+	/* The shared worker checks the recording flag between fragments. Taking
+	 * its lock waits for any in-flight preview before releasing its buffer. */
 	k_mutex_lock(&live_lock, K_FOREVER);
+	live_pending = false;
 	if (live_jpeg) { shared_multi_heap_free(live_jpeg); live_jpeg = NULL; }
 	if (live_socket >= 0 && !strcmp(session_id, live_session)) {
 		uint8_t packet[LIVE_HEADER_SIZE + 32];
