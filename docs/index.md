@@ -15,7 +15,7 @@ Full product concept, target market analysis, system diagrams, and the SRS/HRS/S
 - [Validation](validation.md) — SRS and HRS requirement validation, with test methods and evidence
 - [Retrospective](retrospective.md) — what went well, what didn't, and what we'd change
 - [AI usage & citations](ai-and-citations.md) — how we used AI, and external library attribution
-- Demo video and final hardware photos
+- [Demo](demo.md): demo video and final hardware photos
 
 ## Source code
 
