@@ -2,9 +2,7 @@
 
 ## How did you use AI on this project?
 
-We used Claude (via Claude Code) to understand, test, and validate our SEC, SRS, and HRS requirements — including reading our firmware source code directly to check features like event logging and BLE session handling against the written requirements, and to help debug issues found during testing (build/flash setup, a camera buffer failure, a networking permission issue).
-
-All firmware and code decisions were reviewed and run by our team; AI was used for requirement comprehension, code verification, and test debugging, not as a replacement for building or validating the system ourselves.
+We used it to understand, test, and validate our SEC, SRS, and HRS requirements, including checking feature handling against the written requirements, and to help debug issues found during testing (build/flash setup, a camera buffer failure, a networking permission issue).
 
 ## External libraries and assets
 
