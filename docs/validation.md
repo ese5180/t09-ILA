@@ -4,6 +4,10 @@ All testing below was performed on physical hardware (XIAO ESP32-S3 Sense, `feat
 
 ## Hardware Requirements (HRS)
 
+One continuous recording covers HRS-01, HRS-02, HRS-03, and HRS-05 together: a board reset (boot log), the firmware's `wiring_test` self-check, a real recording session (camera + mic), a pause-button press mid-session, and `sd_ls`/`sd_cat` confirming the saved files.
+
+<video controls width="100%" src="assets/hrs-validation.mp4"></video>
+
 ### HRS-01 — ESP32-S3 Sense with 8 MB PSRAM, BLE communication
 **Test method:** Read chip identification directly from the board during firmware flashing (`esptool`), captured the firmware's boot log over serial, and independently confirmed BLE advertising using a phone-based BLE scanner (nRF Connect).
 **Result — met.** `esptool` identified the chip as ESP32-S3 with 8 MB embedded PSRAM. The boot log shows the BLE controller initializing and advertising. nRF Connect independently found the device advertising as "Lori."
