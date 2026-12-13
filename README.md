@@ -223,7 +223,7 @@ The API key is only needed for **Generate AI summary**. Recording, uploading, an
    export ANTHROPIC_API_KEY
    ```
 
-4. Restart the dashboard from the repository root:
+4. Install the Claude SDK once in `.cv-venv` (`.cv-venv/bin/pip install anthropic`), then restart the dashboard from the repository root:
 
    ```zsh
    .cv-venv/bin/python lablens/tools/lablens_live_demo.py --provider anthropic --model lablens/output/cv/training/chemeq25-yolo11n/weights/best.pt
@@ -231,7 +231,7 @@ The API key is only needed for **Generate AI summary**. Recording, uploading, an
 
 5. Open [the dashboard](http://127.0.0.1:8080/), record a session, and click **Generate AI summary**.
 
-The key is exported only in the current terminal session; repeat the setup in a new terminal. Never commit the key or paste it into the ESP32 shell. There is no firmware rebuild or flash required. Claude API billing is separate from the Claude chat subscription. To use OpenAI instead, export `OPENAI_API_KEY` and launch with `--provider openai`.
+The key is exported only in the current terminal session; repeat the setup in a new terminal. Never commit the key or paste it into the ESP32 shell. There is no firmware rebuild or flash required. Claude API billing is separate from the Claude chat subscription.
 
 ## Demo and hardware testing quick reference
 
@@ -256,4 +256,4 @@ For Windows build instructions, see the opening section of the firmware README. 
 ## Images Version Control
 v2.2.1: `LABLENS_EDGE_PROCESSING=n` records raw audio for laptop processing.
 
-v2.3.1+0: Deferred edge transcription, camera recording and live preview, authenticated chunked AVI uploads, history progress, optional Claude/OpenAI summary, and normal/low-power microphone variants. The microphone variants share the firmware version; use the separately named build directories to avoid mixing them up.
+v2.3.1+0: Deferred edge transcription, camera recording and live preview, authenticated chunked AVI uploads, history progress, optional Claude summary, and normal/low-power microphone variants. The microphone variants share the firmware version; use the separately named build directories to avoid mixing them up.

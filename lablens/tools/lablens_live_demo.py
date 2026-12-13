@@ -18,8 +18,6 @@ import socket
 import struct
 import threading
 import time
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
 
 from transcript_receiver import Receiver, make_server, load_upload_token, TOKEN_FILE, fingerprint
 from cv_confidence import (TrackConfidence, DETECTOR_FLOOR, motion_confidence,
@@ -42,8 +40,8 @@ DEVICE_STATES = (
 )
 SEGMENT_RE = re.compile(r"^\[(\d+)\.(\d{3}) - (\d+)\.(\d{3}) s\]\s*(.*)$")
 MAX_FRAME_BYTES = 512 * 1024
-SUMMARY_MODELS = {"openai": "gpt-6.2-sol", "anthropic": "claude-sonnet-5-5"}
-SUMMARY_KEYS = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+SUMMARY_MODEL = "claude-sonnet-5-5"
+SUMMARY_KEY = "ANTHROPIC_API_KEY"
 
 
 def parse_transcript(path):
@@ -74,13 +72,13 @@ def map_detections(segments, events):
 
 
 class LiveDemo:
-    def __init__(self, token, output, model_path=None, model_name=None, provider="openai"):
+    def __init__(self, token, output, model_path=None, model_name=None):
         self.token = token.encode("ascii")
         self.output = Path(output)
         self.cv_output = Path(__file__).resolve().parents[1] / "output" / "cv" / "live"
         self.model_path = Path(model_path) if model_path else None
-        self.summary_provider = provider
-        self.model_name = model_name or os.environ.get(provider.upper() + "_MODEL") or SUMMARY_MODELS[provider]
+        self.summary_provider = "anthropic"
+        self.model_name = model_name or os.environ.get("ANTHROPIC_MODEL") or SUMMARY_MODEL
         self.lock = threading.RLock()
         self.pending = None
         self.jpeg = None
@@ -361,11 +359,13 @@ class LiveDemo:
                     "model_loaded": self.detector is not None}
 
     def summarize(self, protocol):
-        provider = self.summary_provider
-        key_var = SUMMARY_KEYS[provider]
-        key = os.environ.get(key_var, "").strip()
+        key = os.environ.get(SUMMARY_KEY, "").strip()
         if not key:
-            raise ValueError(f"Set {key_var} in the terminal before starting the demo.")
+            raise ValueError(f"Set {SUMMARY_KEY} in the terminal before starting the demo.")
+        try:
+            import anthropic
+        except ImportError as exc:
+            raise ValueError("The Claude SDK is not installed. Run: pip install anthropic") from exc
         state = self.state()
         if not state["session_id"]:
             raise ValueError("No live session has been received yet.")
@@ -380,41 +380,32 @@ class LiveDemo:
                 "questions for researcher review, cite timestamps in milliseconds, and never present "
                 "inferences as confirmed experimental records.")
         evidence_text = json.dumps(evidence, ensure_ascii=False)
-        if provider == "anthropic":
-            service = "Claude"
-            url = "https://api.anthropic.com/v1/messages"
-            headers = {"x-api-key": key, "anthropic-version": "2026-10-21", "Content-Type": "application/json"}
-            payload = {"model": self.model_name, "system": instructions, "max_tokens": 1200,
-                       "messages": [{"role": "user", "content": evidence_text}]}
-        else:
-            service = "OpenAI"
-            url = "https://api.openai.com/v1/responses"
-            headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-            payload = {"model": self.model_name, "instructions": instructions, "input": evidence_text,
-                       "store": False, "max_output_tokens": 1200}
-        request = Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
+        client = anthropic.Anthropic(api_key=key, timeout=90.0)
         try:
-            with urlopen(request, timeout=90) as response:
-                result = json.loads(response.read().decode("utf-8"))
-        except HTTPError as exc:
-            details = exc.read(1000).decode("utf-8", errors="replace")
-            if not details.strip():
-                details = ("The HTTP endpoint returned an empty error body. "
-                           "Check API access from this terminal; no provider explanation was supplied.")
-            raise ValueError(f"{service} API returned HTTP {exc.code}: {details.replace(key, '[redacted]')}") from exc
-        except (URLError, TimeoutError) as exc:
-            raise ValueError(f"Could not reach {service} API: {exc}") from exc
-        if provider == "anthropic":
-            output = "\n".join(block.get("text", "") for block in result.get("content", []) if block.get("type") == "text")
-        else:
-            output = result.get("output_text")
-        if provider == "openai" and not output:
-            pieces = []
-            for item in result.get("output", []):
-                for content in item.get("content", []):
-                    if content.get("type") == "output_text":
-                        pieces.append(content.get("text", ""))
-            output = "\n".join(pieces)
+            response = client.beta.messages.create(
+                model=self.model_name,
+                max_tokens=16000,
+                system=instructions,
+                messages=[{"role": "user", "content": evidence_text}],
+                output_config={"effort": "medium"},
+                betas=["server-side-fallback-2026-07-01"],
+                fallbacks="default",
+            )
+        except anthropic.AuthenticationError as exc:
+            raise ValueError(f"Claude rejected {SUMMARY_KEY} (HTTP 401). Check the key in this terminal.") from exc
+        except anthropic.PermissionDeniedError as exc:
+            raise ValueError(f"Claude API denied access (HTTP 403): {exc.message}") from exc
+        except anthropic.NotFoundError as exc:
+            raise ValueError(f"Claude model '{self.model_name}' was not found (HTTP 404).") from exc
+        except anthropic.RateLimitError as exc:
+            raise ValueError("Claude API rate limit reached (HTTP 429). Wait a moment and try again.") from exc
+        except anthropic.APIStatusError as exc:
+            raise ValueError(f"Claude API returned HTTP {exc.status_code}: {exc.message}") from exc
+        except anthropic.APIConnectionError as exc:
+            raise ValueError(f"Could not reach Claude API: {exc}") from exc
+        if response.stop_reason == "refusal":
+            raise ValueError("Claude declined to summarize this session.")
+        output = "\n".join(block.text for block in response.content if block.type == "text")
         if not output:
             raise ValueError("The API response contained no summary text.")
         with self.lock:
@@ -610,7 +601,7 @@ UI = r'''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" 
 <section class="card device-card"><h2>Device status</h2><div id="device-status" class="device-grid"><p class="muted">Waiting for device status. Connect the board to Wi-Fi and run wifi_test.</p></div></section>
 <style>.cv-badge{display:inline-block;border-radius:6px;padding:2px 7px;font-weight:650;font-size:12px}.cv-confirmed{color:#146638;background:#dff5e7}.cv-tentative{color:#805600;background:#fff2c5}.cv-rejected{color:#a82029;background:#ffe3e6}.cv-legend{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.cv-confidence{display:block;margin-top:4px;font-size:12px;color:#687783}</style>
 <section class="card"><h2>Camera and CV</h2><div class="video"><img src="/mjpeg" alt="Waiting for ESP32 camera frames"></div><div class="cv-legend"><span class="cv-badge cv-confirmed">✓ Confirmed</span><span class="cv-badge cv-tentative">? Tentative</span><span class="cv-badge cv-rejected">× Rejected</span></div><p class="muted">CV runs on this laptop. Green requires a score ≥55%, at least 3 qualifying observations in the last 5 processed frames, and mean ≥55%. Confidence ranges are observed minimum–maximum scores, not statistical intervals. Session time is milliseconds from recording start.</p><div id="meta" class="muted"></div><h3>Timestamped detections and motion</h3><div id="events" class="scroll"></div></section>
-<section><div class="card"><h2>Procedure insight</h2><label for="protocol">Protocol (optional)</label><textarea id="protocol" placeholder="Paste the expected steps to compare against observations…"></textarea><p><button id="summarize">Generate AI summary</button> <small>Uses the configured Claude or OpenAI API key on this computer; transcript and CV events are sent to that provider when clicked.</small></p><pre id="summary" class="muted">Summary will appear here.</pre></div><div class="card" style="margin-top:16px"><h2>Transcript</h2><div id="transcript" class="scroll muted">Waiting for the session transcript upload (it arrives after recording stops).</div></div></section></main>
+<section><div class="card"><h2>Procedure insight</h2><label for="protocol">Protocol (optional)</label><textarea id="protocol" placeholder="Paste the expected steps to compare against observations…"></textarea><p><button id="summarize">Generate AI summary</button> <small>Uses the Claude API key set on this computer; transcript and CV events are sent to Claude when clicked.</small></p><pre id="summary" class="muted">Summary will appear here.</pre></div><div class="card" style="margin-top:16px"><h2>Transcript</h2><div id="transcript" class="scroll muted">Waiting for the session transcript upload (it arrives after recording stops).</div></div></section></main>
 <script>
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function renderDevices(statuses){
@@ -668,10 +659,9 @@ def main():
     parser.add_argument("--udp-port", type=int, default=8081)
     parser.add_argument("--output", type=Path, default=Path(__file__).resolve().parents[1] / "output/transcripts/wifi")
     parser.add_argument("--model", type=Path, help="trained YOLO checkpoint (.pt); omit for camera-only preview")
-    parser.add_argument("--provider", choices=("anthropic", "openai"),
-                        default="anthropic" if os.environ.get("ANTHROPIC_API_KEY", "").strip() else "openai",
-                        help="AI summary provider (defaults to Claude if ANTHROPIC_API_KEY is set)")
-    parser.add_argument("--model-name", help="AI summary model; defaults to the selected provider's model")
+    parser.add_argument("--provider", choices=("anthropic",), default="anthropic",
+                        help="AI summary provider (Claude only; kept so older launch commands still work)")
+    parser.add_argument("--model-name", help=f"Claude model for AI summaries (default {SUMMARY_MODEL})")
     args = parser.parse_args()
     try:
         token = load_upload_token()
@@ -681,7 +671,7 @@ def main():
         parser.error("Live preview expects the receiver's 32-character hex token")
     if args.model and not args.model.is_file():
         parser.error(f"CV checkpoint not found: {args.model}")
-    demo = LiveDemo(token, args.output, args.model, args.model_name, args.provider)
+    demo = LiveDemo(token, args.output, args.model, args.model_name)
     server = make_server(args.bind, args.port, args.output, token)
     server.RequestHandlerClass = LiveHandler
     server.demo = demo

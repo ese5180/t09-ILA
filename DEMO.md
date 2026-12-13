@@ -159,7 +159,7 @@ $env:ANTHROPIC_API_KEY = [System.Net.NetworkCredential]::new("", $secret).Passwo
 Remove-Variable secret
 ```
 
-Rerun the dashboard command in step 1 (Claude is automatically selected when `ANTHROPIC_API_KEY` is set, or explicitly add `--provider anthropic`). The exported key lasts for this terminal session only; it is not stored in firmware or the repository. Replacing it does not require rebuilding or flashing the ESP32. For OpenAI, use `OPENAI_API_KEY` and `--provider openai` instead.
+The summary uses the Claude Python SDK, so install it once in the demo's Python environment (`pip install anthropic`). Rerun the dashboard command in step 1. The exported key lasts for this terminal session only; it is not stored in firmware or the repository. Replacing it does not require rebuilding or flashing the ESP32.
 
 After the transcript appears, click **Generate AI summary**. This sends transcript, CV observations, and optional protocol text to the selected API. If the API reports insufficient credits, continue demonstrating the local timeline and history. Neither needs API credits.
 

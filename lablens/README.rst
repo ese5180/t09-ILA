@@ -682,8 +682,7 @@ centroid-motion observations use the ESP32 session clock in milliseconds; they
 are geometric observations, not confirmed actions. The uploaded transcript is
 shown when the session ends and the existing upload completes. AI insights are
 generated only after clicking the UI button; the selected transcript, CV events,
-and optional protocol text are sent from the laptop to the selected Claude or
-OpenAI API.
+and optional protocol text are sent from the laptop to the Claude API.
 CV event JSONL and the merged timeline are saved under
 ``lablens/output/cv/live/``.
 
@@ -726,11 +725,9 @@ Then run the app with the trained weights::
 
     python lablens/tools/lablens_live_demo.py --provider anthropic --model lablens/output/cv/training/chemeq25-yolo11n/weights/best.pt
 
-Open ``http://127.0.0.1:8080`` on the laptop. The app selects Claude if
-``ANTHROPIC_API_KEY`` is set and uses ``claude-sonnet-5-5`` by default. Use
-``--model-name`` or ``ANTHROPIC_MODEL`` to choose another Claude model. For
-OpenAI, set ``OPENAI_API_KEY`` and use ``--provider openai``; choose its model
-with ``--model-name`` or ``OPENAI_MODEL``. The API key stays on the laptop and is never sent to the
+Open ``http://127.0.0.1:8080`` on the laptop. Summaries use the Claude Python
+SDK (``pip install anthropic``) and ``claude-sonnet-5-5`` by default. Use
+``--model-name`` or ``ANTHROPIC_MODEL`` to choose another Claude model. The API key stays on the laptop and is never sent to the
 ESP32 or browser. To run camera preview without CV while the model is unavailable,
 omit ``--model``. Stop the app with ``Ctrl+C``. Keep this terminal open
 through recording and post-session transcript upload.
