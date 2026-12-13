@@ -37,6 +37,6 @@ All testing below was performed on physical hardware (XIAO ESP32-S3 Sense, `feat
 ![nRF Connect showing the LabLens BLE service and its read characteristic](assets/srs03-ble-services-1.jpg)
 ![nRF Connect showing the MCUmgr/SMP firmware-update service](assets/srs03-ble-services-2.jpg)
 
-### SRS-04 — [in progress / assigned to teammate]
+### SRS-04
 
-*(SRS-01, on-device vision classification, was not validated in this round — it requires the CV/YOLO dashboard pipeline and a trained model, which needs a separate environment setup beyond what was tested here.)*
+### SRS-01
