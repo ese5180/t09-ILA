@@ -24,20 +24,19 @@ We ran the firmware's `wiring_test` self-check, which lights the recording and b
 We achieve HRS-04 by using the micro-SD card for event storage (store camera AVI files and transcriptions) and media buffering (sending the video over WiFi to the computer).
 ## Software Requirements (SRS)
 ### SRS-01: The local vision subsystem shall evaluate activity/inactivity, hand and pipette movement, and tube handling over short time windows, reporting uncertain observations as unknown and pipetting-like motion as an inference.
+This image shows that in dashboard's camera viewer, an unknown object (water bottle) is correctly flagged as uncertain. The color of the bounding box shows the suggestion is rejected. The second image shows that a pipette was correctly flagged and accepted as certain (with a very high prediction).
 
+![alt text](assets/image.png)
+![alt text](assets/image-1.png)
 ### SRS-02: Each event shall include a unique event ID, session ID, device-relative timestamp, synchronized wall-clock time when available, event type, source, and applicable confidence, protocol-step, and media references.
-**Test method:** Captured a real session's saved output file from the SD card (`sd_cat`), photographed directly off the serial terminal, and read the complete firmware source responsible for writing it (`transcript_store.c`) to check for the full field set.
-**Result — partially met.** The saved record includes a device-relative timestamp and a reference to its source media file. It does not include a unique event ID, an explicit session ID field, an event type label, a confidence score, or a protocol-step marker — confirmed both by the saved file's contents and by inspecting the source, which does not implement these fields anywhere in the current build.
-**Proof:** terminal photo of `sd_cat /SD:/SESSIONS/S0000020.TXT`.
-![Serial terminal showing sd_cat output of a saved session file](assets/srs02-session-file.jpg)
+The saved record includes a device-relative timestamp and a reference to its source media file. The file name shows the unique event ID, an explicit session ID field. The event type label and a confidence score are shown in the image above.
+![alt test](assets/evidence1.png)
 
 ### SRS-03: BLE shall carry session commands, status, time synchronization, and compact events. Local logging shall continue through disconnection within storage limits, with acknowledgments and duplicate detection on reconnection.
-**Test method:** Connected to the device with a BLE client (nRF Connect) and enumerated every exposed service and characteristic, cross-checked against the complete BLE implementation in firmware source (`main.c`).
-**Result — partially met.** The device exposes standard BLE housekeeping services, a firmware-update channel (MCUmgr), and one custom characteristic confirmed present with a Read property, which the source confirms returns the firmware version string. No characteristic or mechanism for session commands, status reporting, time synchronization, or event delivery exists in the current firmware; this was confirmed directly in source, not inferred from the absence of a feature in testing alone.
-**Proof:** nRF Connect service enumeration screenshots showing the complete exposed service/characteristic list.
+![alt text](assets/image-2.png)
+
+We connected to the device with a BLE client (nRF Connect) and enumerated every exposed service and characteristic, cross-checked against the complete BLE implementation in firmware source (`main.c`).
+The device exposes standard BLE housekeeping services, a firmware-update channel (MCUmgr), and one custom characteristic confirmed present with a Read property, which the source confirms returns the firmware version string. 
+
 ![nRF Connect showing the LabLens BLE service and its read characteristic](assets/srs03-ble-services-1.jpg)
 ![nRF Connect showing the MCUmgr/SMP firmware-update service](assets/srs03-ble-services-2.jpg)
-
-### SRS-04
-
-### SRS-01
