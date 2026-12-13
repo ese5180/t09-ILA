@@ -4,13 +4,11 @@
 
 We grounded the design in direct stakeholder interviews, surfacing a concrete pain point: inconsistent technique and impractical real-time note-taking under gloves/contamination constraints. We combined camera, microphone, and storage into a single compact device rather than several separate components. We vrified that recording, controls, and status indicators work consistently on the physical device, not just in theory. We built in automatic safeguards so a bad firmware update can't permanently disable the device. Finally, we delivered a working prototype at ~$50 in materials, within budget.
 
-These successes came from prioritizing direct stakeholder input and on-device validation over assumptions.
-
 ## Our project's limitations
-
+Our computer vision was primitive. The YOLO model could detect lab equipment, but it couldn't recognize actions like pipetting, which was the original goal, because action recognition needs labeled video and far larger models than we had time or hardware for. Transcription accuracy was limited by the board's PSRAM, which forced us onto a smaller speech model that produced typos and dropped words. This turned out to be acceptable, since the LLM could still infer meaning from an incomplete transcript. The camera also stopped partway through longer recordings because of a memory limit we hadn't stress-tested, and waiting on a microSD card pushed much of our validation later than planned. Most of these issues trace back to the chip's memory limits and too little time to test thoroughly.
 
 ## How we'd change our development approach, given finite time and money
-
+We would split the team into dedicated hardware and software groups, and ideally have more members, so both could progress in parallel. We didn't have time to build an action classifier, partly because the available models are extremely large and would need significant work to shrink. We would also budget time for packaging early, so the final device looks polished and is ready to use rather than a bare dev board with wires. Finally, we'd buy cheap but critical parts like the microSD card in week one, and stress-test memory-heavy features with long sessions early instead of trusting short successful tests.
 
 ## Would we change the system design?
-
+We would choose a chip with more memory, since memory drove almost every compromise we made, from moving object detection off the device to running a weaker speech model. We would also think about user experience earlier. We didn't initially realize how slow uploads over Wi-Fi would be, and because a new recording couldn't start until the previous upload finished, back-to-back sessions would have made the device unusable. We solved this by adding a button that pauses uploads so recording can continue. We'd also design around Wi-Fi from the start instead of running BLE and Wi-Fi side by side. Our stakeholder interviews validated the core need, so we wouldn't change our target market.
