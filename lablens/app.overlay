@@ -46,14 +46,38 @@
         session_button: session_button {
             gpios = <&gpio0 1 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
         };
+        upload_pause_button: upload_pause_button {
+            gpios = <&gpio0 5 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+        };
     };
     session_leds {
         compatible = "gpio-leds";
         recording_led: recording_led {
             gpios = <&gpio0 2 GPIO_ACTIVE_HIGH>;
         };
+        upload_led: upload_led {
+            gpios = <&gpio0 4 GPIO_ACTIVE_HIGH>;
+        };
     };
 };
 
+/* D4/GPIO5 is the pause button; the camera uses I2C1, not the header I2C0. */
+&i2c0 { status = "disabled"; };
+
 // turns on built-in wifi radio
 &wifi { status = "okay"; };
+
+/* Replace the board's legacy OV2640 with the installed OV3660 at SCCB 0x3c. */
+&ov2640 { status = "disabled"; };
+&i2c1 {
+    ov3660: camera@3c {
+        compatible = "ovti,ov3660";
+        reg = <0x3c>;
+        status = "okay";
+        port {
+            ov3660_ep_out: endpoint { remote-endpoint-label = "dvp_ep_in"; };
+        };
+    };
+};
+&lcd_cam_dvp { source = <&ov3660>; cam-clk = <16000000>; };
+&dvp_ep_in { remote-endpoint-label = "ov3660_ep_out"; };

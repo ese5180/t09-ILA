@@ -1,7 +1,7 @@
 LabLens signed BLE firmware
 ==========================
 
-Build on feature/microphone with the installed Zephyr workspace and Memfault SDK.
+Build the current LabLens source with the installed Zephyr workspace and Memfault SDK.
 Run these commands from the repository root in PowerShell::
 
     $env:ZEPHYR_BASE = "$HOME/zephyrproject/zephyr"
@@ -17,6 +17,10 @@ A fresh device can use a newly generated key with the upstream imgtool command::
     python "$env:ZEPHYR_BASE/../bootloader/mcuboot/scripts/imgtool.py" keygen -k lablens/.keys/lablens-signing.pem -t ecdsa-p256
 
 Create .keys first if needed. Preserve the existing key for installed devices.
+
+For the current Mac workflow, follow `DEMO.md <../DEMO.md>`_. Firmware builds,
+trained CV weights, recordings and private keys are local artifacts; a Git
+checkout alone does not contain all of them.
 
 Configuration
 -------------
@@ -179,6 +183,86 @@ and stop commands remain available. Keep oido_terminal.py running to save
 button-triggered sessions into output/transcripts on the PC.
 
 D0 and D1 avoid the camera, microphone, and SD pins in this board configuration.
+
+Busy indicator, upload pause button and recording duration
+--------------------------------------------------------
+With power disconnected, wire D3 / GPIO4 through a 330 ohm resistor to a second
+LED's anode; connect its cathode to GND. Add a normally-open momentary button
+between D4 / GPIO5 and GND (internal pull-up, no external resistor required).
+D2 / GPIO3 is deliberately left unused because it is a strapping pin. Header
+I2C0 is disabled to free D4; the camera still uses I2C1.
+
+* Both LEDs off: idle and ready to record.
+* D1 on: recording. Press D0 again to stop.
+* D3 on: starting, finalizing SD files, transcribing, or uploading. Wait until
+  it goes off before starting another recording. It also indicates startup faults
+  that prevent recording; use ``oido_status`` to identify the state.
+* Press D4 once to pause automatic file uploads. If an upload is active, it
+  cancels at a safe checkpoint, closes the files/sockets and returns to idle.
+  Wait for D3 to turn off before pressing D0. Pausing does not abort capture
+  or transcription; those must finish first.
+* While paused, new sessions still save to SD and transcribe in edge mode, but
+  skip automatic file uploads. Press D4 again to enable uploads and retry the
+  backlog when idle. Uploads start enabled after reboot.
+
+Serial equivalents are ``upload_pause`` and ``upload_resume``.
+``sd_upload_pending`` also enables uploads and schedules a retry on the session
+worker without blocking the UART shell. ``oido_status`` shows the upload mode.
+An interrupted file retains its SD original and is retried from the beginning;
+only successful acknowledged uploads receive a receipt. Live UDP preview is
+separate from file uploads and can still operate during recording. UART prints
+``Upload: START`` and ``Upload: END`` with the result code; zero means success.
+
+GPIO self-test while idle::
+
+    oido_status
+    wiring_test
+
+The serial console prints each GPIO's initialization result, debounced press and
+release, LED commands and Oido state transitions. The wiring test lights D1 and
+D3 individually for 1.5 seconds each, then waits up to 20 seconds for a full
+press/release of both buttons. Button actions are suppressed during the test;
+it returns to idle without changing the upload mode. Observe the LEDs yourself
+because GPIO output commands do not prove that the physical LEDs are lighting.
+The upload log also shows file size, acknowledged AVI bytes/percentage (at most
+about every two seconds, plus completion), pause/cleanup and receipt-scan results.
+Oido reports a transcription heartbeat every three seconds, including model
+loading/initialization, audio scanned versus total, decoded segment count, and
+whether speech inference is active. This is scanned-audio progress rather than
+an ETA or completion percentage; final decoding can continue after 100 percent.
+``oido_status`` also reports the current transcription progress.
+See DEMO.md for the full end-to-end test sequence.
+
+The live dashboard receives best-effort device-state heartbeats every two
+seconds and on state/pause changes, independent of JPEG preview. It uses the
+existing UDP 8081 receiver and upload token, and the same preview worker stack;
+it never waits for a status acknowledgement or attempts to reconnect Wi-Fi.
+The dashboard marks status stale after eight seconds without an update.
+Restart the laptop live demo after flashing the updated firmware.
+
+There is no 20-second session timer. Camera progress prints every ten seconds;
+increasing frame/byte counts mean SD capture continues even if preview freezes.
+Preview send failures now print their error and back off for two seconds to
+reduce Wi-Fi pressure. A stalled camera reports how long it has waited for a
+frame. Capture errors and button STOP messages identify other stop causes.
+Live preview uses a separate worker and one 115,200-byte PSRAM frame slot;
+busy previews are skipped rather than holding camera DMA buffers during Wi-Fi
+sends. Packets are paced five milliseconds apart. The slot is freed before
+offline transcription, leaving that memory available to Oido.
+The worker uses a 3 KiB internal-RAM stack. Oido's optional fast allocation pool
+is 44 KiB; allocations that do not fit there fall back to PSRAM.
+
+Duration depends on free SD space and the measured MJPEG bitrate, not storing
+the whole session in PSRAM. The receiver currently accepts AVI files up to
+1 GiB. Divide that size by AVI bytes per second to estimate the transferable
+duration; leave room for WAV audio (32,000 bytes/second at 16 kHz mono).
+FAT32 and the current RIFF format also require individual files below 4 GiB.
+These are size ceilings, not verified continuous-recording endurance limits.
+Automatic file splitting is not implemented. Smaller frames or a lower camera
+FPS reduce storage and upload time. Completed-file uploads happen after capture
+and transcription; speeding those uploads reduces turnaround time, not capture
+memory use. Current 4 KiB HTTP chunks intentionally bound TCP buffering on the
+MCU; raising them needs on-device testing under network pressure.
 Use the external LED, not the onboard GPIO21 LED shared with SD chip select.
 Upload build/lablens-oido/lablens/zephyr/zephyr.signed.bin over BLE FOTA and
 confirm version 2.1.2+0 before the next reset. Physical switch/LED operation
@@ -192,6 +276,61 @@ lablens/images/2.1.2+0.signed.bin. Change the version in prj.conf before buildin
 a new release. Rebuilding the same version replaces that version's image;
 other versions remain. Use these files for BLE FOTA. Zephyr retains its normal
 build-directory image for west flash and other tooling. No manual copy is needed.
+
+Microphone power comparison (normal and low-power images)
+--------------------------------------------------------
+
+``CONFIG_LABLENS_MIC_LOW_POWER`` in Kconfig selects the microphone capture
+rate. Normal (n) captures 16 kHz PCM at a nominal 1.024 MHz PDM clock; low
+power (y) captures 8 kHz PCM at a nominal 512 kHz PDM clock. Each still
+captures 20 ms per DMA block. The WAV header records its actual sample rate,
+and the low-power image expands samples to 16 kHz for Oido after capture.
+The camera, Wi-Fi, LED and transcription settings are unchanged. The audio
+bandwidth is lower in the low-power image; validate speech recognition.
+
+Amy's two signed comparison builds are exported to these separate directories::
+
+    lablens/output/firmware/mic-normal/2.3.1+0.signed.bin
+    lablens/output/firmware/mic-low-power/2.3.1+0.signed.bin
+
+The low-power build uses ``lablens/config/mic-low-power.conf`` as an extra
+Kconfig fragment. To reproduce both signed images from a new checkout on Amy's
+Mac, activate the Zephyr environment and build into distinct directories::
+
+    source ~/zephyrproject/.venv/bin/activate
+    export ZEPHYR_BASE=~/zephyrproject/zephyr
+    west build --sysbuild -b xiao_esp32s3/esp32s3/procpu/sense -d build/lablens-mic-normal lablens -- -DLABLENS_SIGNING_KEY="$PWD/lablens/.keys/amy-signing.pem"
+    west build --sysbuild -b xiao_esp32s3/esp32s3/procpu/sense -d build/lablens-mic-low-power lablens -- -DLABLENS_SIGNING_KEY="$PWD/lablens/.keys/amy-signing.pem" -Dlablens_EXTRA_CONF_FILE="$PWD/lablens/config/mic-low-power.conf"
+
+Use the existing signing key corresponding to your board's MCUboot, substituting
+its private path if different. Do not generate a replacement key for a board
+already provisioned with a different one. Each build contains its own
+``lablens/zephyr/zephyr.signed.bin`` under the selected build directory; use those
+distinct files rather than a shared default export directory that may overwrite
+an equal-version image. Both comparison images have the same version
+``2.3.1+0``; the separate directory names identify the mode. Both built and
+passed signature verification on November 30, 2026. Only the microphone flag
+and derived sample rate differ in the resulting application configurations.
+
+Flash the application-only domain from the repository root
+with the correct serial device, one image at a time::
+
+    west flash -d build/lablens-mic-normal --domain lablens --no-rebuild --esp-device /dev/cu.usbmodem1101 --reset-type watchdog-reset
+    west flash -d build/lablens-mic-low-power --domain lablens --no-rebuild --esp-device /dev/cu.usbmodem1101 --reset-type watchdog-reset
+
+For each image, connect the logic analyzer ground to board GND and probe
+PDM CLK (GPIO42) on the Sense expansion board using a suitable accessible
+test point. Optionally probe PDM DATA (GPIO41) and the recording LED on D1
+(GPIO2). Use a 3.3 V-compatible analyzer with at least 10 MS/s. With the SD
+card inserted, run ``oido_status`` to verify the selected clock, then start a
+session using ``oido_start`` or the button. Capture the steady recording
+portion (not Wi-Fi upload or post-capture transcription); stop with
+``oido_stop`` or the button. Compare clock periods, expected approximately
+0.977 us and 1.953 us, respectively. Use a power profiler such as the PPK2
+to measure mean current over equal recording windows with identical power
+supply, camera scene, Wi-Fi state and LED setup. A logic analyzer verifies
+frequency, not current or energy. The lower clock is a proposed power-saving
+configuration; the actual current difference must be measured on hardware.
 
 Standalone button control (v2.1.3)
 ---------------------------------
@@ -254,6 +393,63 @@ not remove subdirectories, unrelated filenames, or oido_v2b.tnm. Active sessions
 block clearing. After a successful clear, numbering restarts at 1. The command
 reports the count deleted and any error; deletion is irreversible.
 
+DMA capacity fix (v2.3.1)
+------------------------
+The camera's 4095-byte blocks are split again by GDMA at 4092 bytes. Each
+115200-byte frame needs 57 descriptors, so the configured limit is now 64.
+Oido's internal fast heap is 48 KiB to leave room for the larger descriptor
+arrays; remaining model allocations use PSRAM after recording stops.
+The current signed image is images/2.3.1+0.signed.bin.
+
+Record first, transcribe afterward (v2.3.0)
+-----------------------------------------
+With CONFIG_LABLENS_EDGE_PROCESSING=y, the button starts WAV audio and AVI video
+recording to SD. Oido is not loaded during capture. STOP turns off the microphone
+and recording LED, closes both files, and releases the camera/audio buffers.
+The device then loads Oido, reads the WAV in small blocks, and writes a sibling
+TXT with the same session number. Timestamps refer to the captured audio; the
+session duration excludes transcription and upload time. The first second of
+microphone warmup is kept in WAV but skipped for recognition.
+
+All Oido allocations are released after transcription, including on allocation
+failure. Wi-Fi uploads the TXT and AVI; WAV stays on SD as a recovery copy.
+Incomplete transcripts are not uploaded. Upload failures retry at the next
+session end or with sd_upload_pending. A reset during processing preserves the
+raw media, but unfinished transcription is not automatically resumed at boot.
+
+While processing, button START is rejected; oido_status shows loading,
+transcribing saved audio, or uploading. Wait for "processing finished" before
+starting again. No oido_terminal.py is required; keep transcript_receiver.py
+running on the Windows computer to receive the files.
+
+Build with the commands below. The current signed image is
+images/2.3.0+0.signed.bin. Validate two consecutive sessions: each should save
+WAV/AVI, transcribe, report allocated=0, and upload TXT/AVI. Confirm playback,
+timestamp accuracy and microphone continuity on the physical board.
+
+OV3660 camera support (v2.2.2)
+----------------------------
+The fitted sensor is OV3660, not the board definition's legacy OV2640.
+app.overlay disables OV2640 and selects OV3660 at I2C address 0x3c with
+16 MHz XCLK. The local Zephyr adapter uses Espressif's sensor register driver
+(source revision and licenses are in vendor/ov3660/README.rst).
+
+Build and flash from the repository root, with Serial Monitor stopped::
+
+    west build --sysbuild -b xiao_esp32s3/esp32s3/procpu/sense -d build/lablens-camera lablens
+    west flash -d build/lablens-camera --domain lablens --no-rebuild --esp-device COM21 --reset-type watchdog-reset
+
+The signed update is exported as images/2.2.2+0.signed.bin. On reset, expect
+``OV3660: detected ID 0x3660; initialization result=0``. Start a session with
+the button: expect ``Camera ready`` and ``Camera: recording``. Stop it: expect
+``Camera saved`` with a nonzero frame count. ``sd_ls /SD:/SESSIONS`` should
+show the session's .AVI alongside its transcript/audio. Check that the saved
+video plays and that a second recording also succeeds. Build verification
+does not replace this physical camera and simultaneous-audio test.
+
+I2C failures report the register-read errors; mismatched sensors report their
+chip ID. PSRAM buffer failures are reported separately at session start.
+
 iPhone hotspot uploads to Windows (v2.2.0)
 ------------------------------------------
 On iPhone: Settings -> Personal Hotspot -> Allow Others to Join. Enable Maximize
@@ -274,7 +470,8 @@ HTTP with a token, intended for your trusted hotspot, not an Internet service.
 
 Install lablens/images/2.2.0+0.signed.bin and confirm it. In Serial Monitor::
 
-    FIND CMD IN .env
+    wifi_setup "YOUR_HOTSPOT_SSID" "YOUR_HOTSPOT_PASSWORD" PC_HOTSPOT_IP RECEIVER_TOKEN
+    wifi_test
 
 These settings persist on the MCU; they are not compiled into source. The shell
 command contains your hotspot password; don't share its screenshot or logs.
@@ -294,10 +491,9 @@ do not duplicate the same text and reused SD filenames do not overwrite older
 sessions. A deleted PC file is not automatically re-uploaded if its SD receipt
 still exists. Clearing SD sessions also removes their receipt files.
 
-While the MCU finishes upload attempts it cannot
-start another session; oido_status reports uploading. Wi-Fi uploads use bounded
-buffers and the audio queue is reduced from eight to four seconds to free PSRAM.
-Concurrent Wi-Fi/capture throughput and available heap require physical validation.
+While the MCU finishes post-session upload attempts it cannot start another
+session; oido_status reports uploading. Wi-Fi uploads use bounded buffers and
+the audio queue is reduced from eight to four seconds to free PSRAM.
 The receiver accepts completed UTF-8 sessions up to 1 MiB; larger files stay on SD.
 
 Build and flash the Wi-Fi variant::
@@ -321,11 +517,245 @@ starve serial input; pasted commands previously lost characters.
 Raw audio instead of edge transcription
 ---------------------------------------
 ``CONFIG_LABLENS_EDGE_PROCESSING`` in prj.conf selects the session mode
-(default ``y``). With ``y``, Oido transcribes on the device and sessions are
-``S*.TXT``. With ``n``, the model is not loaded; ``oido_start``/``oido_stop`` and
-the button record 16 kHz 16-bit mono audio to ``/SD:/SESSIONS/S*.WAV`` (about
-1.9 MB per minute). The WAV header sizes are written at stop, so only cleanly
+(set to ``y`` in the current prj.conf). With ``y``, WAV audio is retained on SD,
+Oido transcribes on the device after recording, and TXT and AVI upload. With
+``n``, the model is not loaded; ``oido_start``/``oido_stop`` and the button
+record 16-bit mono audio to ``/SD:/SESSIONS/S*.WAV`` and upload the WAV. The
+normal microphone rate is 16 kHz (about 1.92 MB per minute); the low-power
+configuration records 8 kHz (about 0.96 MB per minute). The WAV header sizes
+are written at stop, so only cleanly
 closed recordings upload. Both kinds share numbering, receipts, ``sd_upload_pending``
 and ``sd_clear_sessions``. The receiver streams WAVs up to 512 MiB to
 ``output/transcripts/wifi/<device-id>/S*-<hash>.wav``. Rebuild after changing the
 flag. Upload time grows with recording length; physical throughput is untested.
+
+Session video (feature/camera)
+------------------------------
+With ``CONFIG_LABLENS_CAMERA=y`` (default), every session also records the XIAO
+Sense OV3660 camera. Video starts and stops with the microphone (button or
+``oido_start``/``oido_stop``) and is saved as ``/SD:/SESSIONS/S*.AVI`` (MJPEG,
+320x240, ``CONFIG_LABLENS_CAMERA_FPS`` = 10). Expect roughly 4-6 MB per minute;
+``CONFIG_LABLENS_CAMERA_JPEG_QS`` trades size for quality (higher = smaller).
+
+The AVI's RIFF size is written when the session stops, so an interrupted video
+is never uploaded. After the session, the transcript (or WAV) and the AVI upload
+like other sessions; the video's receipt is ``S*.VOK``. The receiver validates the
+AVI, appends the ``idx1`` index players use for seeking, and saves
+``output/transcripts/wifi/<device-id>/S*-<hash>.avi``.
+
+Video upload reliability and test observations (November 30, 2026)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+AVI uploads now use 4 KiB HTTP Content-Range requests and acknowledge each
+chunk separately. The firmware sends each body in 512-byte pieces and limits
+the video socket's queued TCP payload to 512 bytes. The TX pool has 24
+128-byte fragments and 10 packet slots; the firmware retains four network
+contexts. The receiver stages incomplete chunks in ``S*.avi.part`` and only
+publishes a playable AVI after header/frame validation and indexing. The
+dashboard's Recording history shows progress in received/total bytes. It
+adds a download link after completion, and shows waiting after 15 seconds of
+no new chunks. Progress is in memory and disappears when the receiver restarts.
+
+The Nov. 30 physical test confirmed nine nonzero-size AVI files on SD that
+persisted after reconnection. Three videos were uploaded successfully after
+the networking changes. Observed transfer rate was around 7 KiB/s; a 1.4 MiB
+recording can take several minutes. A later transfer failed at 507904 of
+1443684 bytes with -2 during connection establishment. Exhaustion of the
+four Zephyr network contexts is a possible cause; it has not been confirmed.
+These observations establish partial success, not reliable fleet throughput.
+
+TXT uploads run before video uploads. A successful TXT upload is acknowledged
+by ``.OK`` and a successful AVI upload by ``.VOK``. Both SD originals remain.
+The firmware skips acknowledged files and retries pending completed sessions
+at the next session end, or on ``sd_upload_pending`` when idle. A retry of an
+interrupted AVI starts from the beginning: automatic reconnect/resume has not
+yet been implemented. Use the troubleshooting table in `DEMO.md <../DEMO.md>`_
+for the observed error codes and recovery steps. Do not delete SD originals
+to resolve an upload problem.
+
+Laptop-side CV prototype
+------------------------
+The firmware records video and can stream a low-rate live preview; it does not
+run a trained CV model. Ultralytics YOLO runs on the laptop, so no CV model file
+is needed on the ESP32 or microSD card. Completed AVI analysis remains available
+for later review.
+
+Dataset source and scope
+~~~~~~~~~~~~~~~~~~~~~~~~
+ChemEq25 is a research dataset published on Figshare, not data collected by the
+LabLens team. Its 4,599 annotated images were collected at three locations in
+Bangladesh: Bangladesh Atomic Energy Chemical Lab, the Biochemical Laboratory
+of United International University, and the Chemistry Laboratory of Dhaka
+Imperial College. The images cover 25 chemistry-apparatus classes and include
+bounding-box annotations. The copy used here is the YOLO-format
+``ChemistryLabApparatus-25`` dataset, version 9, exported through Roboflow; the
+downloader fetches its archive from the Figshare article. It is distributed
+under the Creative Commons Attribution 4.0 (CC BY 4.0) license, so external
+reuse should credit the dataset authors and source.
+
+Sources and attribution:
+
+* Dataset: https://doi.org/10.6084/m9.figshare.29110433.v3
+* Dataset paper: https://doi.org/10.1038/s41597-025-05952-3
+* YOLO export/version 9: https://universe.roboflow.com/dip-project-cktfe/chemistrylabapparatus-25
+
+The 25 labels are Beaker, Buchner_Funnel, Burette_Stands, Calorimeter,
+Conical_Flask, Funnel, Glass_Rod, Measuring_Cylinder,
+Mechanical_Balance_Scale, Nessler_Reagent_Bottle, Pipette,
+Porcelain_Mortar Pestle, Precision_Weight_Scale, Reagent_Bottle,
+Round_Bottom_Flask_Borosilicate_Glass_1_Neck,
+Round_Bottom_Flask_Borosilicate_Glass_2_Neck,
+Round_Bottom_Flask_Borosilicate_Glass_3_Neck, Separating_Funnel,
+Spirit_Lamp, TestTube_Holder, Test_Tube, Volumetric_Flask, Volumetric_Pipet,
+Wash_Bottle, and Weighing_Bottle.
+
+This dataset gives us an initial equipment detector, not a LabLens action
+recognizer. It has no LabLens-specific hand, pickup, pipetting, or protocol-step
+labels, and its images may not match our bench, lighting, objects, or XIAO camera
+view. Treat test results on our setup as a domain-transfer check; collecting and
+annotating images from the actual setup will likely be needed to improve it.
+
+Install the optional computer-side packages and download/unpack the dataset::
+
+    python -m pip install ultralytics opencv-python
+    python lablens/tools/download_chemeq25.py
+
+The Figshare download is a RAR archive; on macOS the downloader uses the built-in
+``bsdtar`` utility to extract it. It prints the location of ``data.yaml``. Then
+fine-tune the nano checkpoint. CPU is the safe default; Apple Silicon users can
+try ``--device mps`` if their PyTorch install supports it::
+
+    python lablens/tools/train_cv_model.py --data path/to/chemeq25/data.yaml
+
+The best weights are written under ``lablens/output/cv/training/chemeq25-yolo11n/weights/best.pt``.
+To preview detections and track IDs from the laptop's default webcam in real time::
+
+    yolo track model=lablens/output/cv/training/chemeq25-yolo11n/weights/best.pt source=0 show=True
+
+To stop the live preview, press ``q`` while the preview window is focused, or
+press ``Ctrl+C`` in the terminal running the command. On macOS, allow camera
+access for the terminal app in System Settings > Privacy & Security > Camera.
+This live CLI preview displays detections and tracks but does not write the
+timestamped event file. For events aligned to Oido, analyze the LabLens AVI and
+its matching TXT transcript. Updated firmware records the first saved video
+frame's offset from the session start in the transcript header. The analyzer
+uses that offset so each CV event's ``timestamp_ms`` shares the transcript's
+session-relative clock; ``video_timestamp_ms`` preserves the time relative to
+the first video frame for traceability::
+
+    python lablens/tools/cv_analyze_video.py path/to/S0000001-<video-hash>.avi --transcript path/to/S0000001-<transcript-hash>.txt --model lablens/output/cv/training/chemeq25-yolo11n/weights/best.pt
+
+To combine timestamped transcript segments and CV observations into one
+chronological JSONL file for later protocol/LLM processing::
+
+    python lablens/tools/cv_merge_timeline.py path/to/S0000001-<transcript-hash>.txt path/to/S0000001-<video-hash>.events.jsonl
+
+The analyzer writes a sibling ``.events.jsonl`` file. Detection and movement
+records include a session ID, session-relative and video-relative timestamps,
+label, detector confidence, normalized image coordinates, and track ID. The
+merge tool checks that the TXT and AVI event files share a session ID and video
+offset, then writes a combined timeline. A detector score is not an action
+confidence: movement records only say that a tracked object's center moved.
+They do not claim that the object was picked up or that pipetting occurred.
+
+For a later action-recognition experiment, add LabLens-specific labeled clips.
+Hugging Face's VideoMAE Kinetics model is a video classifier with generic action
+labels, not an object detector. For a later on-device experiment, Edge Impulse
+is a stronger workflow candidate: it has a
+public XIAO ESP32-S3 Sense object-detection deployment and can export a Zephyr
+module. Its FOMO detector reports object centroids rather than full-size boxes,
+which may suit a fixed bench camera but needs evaluation on the team's footage.
+Neither route supplies LabLens-specific labels without training data. The
+current firmware's JPEG frames, available RAM, and Zephyr build must be validated
+before moving inference back onto the device. Dataset source and attribution are
+recorded by the download script; downloaded data and trained weights live under
+``lablens/output/cv`` and should not be committed to Git.
+
+Live ESP32 camera and laptop demo
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+For the Mac demo walkthrough, see `Run the LabLens demo <../DEMO.md>`_.
+
+The live path sends authenticated JPEG fragments over UDP port 8081 while the
+camera continues saving the normal AVI to the microSD card. The laptop runs YOLO
+and serves a local browser UI on port 8080. The displayed detections and
+centroid-motion observations use the ESP32 session clock in milliseconds; they
+are geometric observations, not confirmed actions. The uploaded transcript is
+shown when the session ends and the existing upload completes. AI insights are
+generated only after clicking the UI button; the selected transcript, CV events,
+and optional protocol text are sent from the laptop to the Claude API.
+CV event JSONL and the merged timeline are saved under
+``lablens/output/cv/live/``.
+
+Live CV confidence policy
+-------------------------
+The trained ChemEq25 YOLO11n validation F1-confidence curve peaks at F1 0.97
+at confidence 0.541. F1 balances precision and recall, so the live dashboard
+uses 0.55 as its confirmation threshold. The training plot is saved under
+``lablens/output/cv/training/chemeq25-yolo11n/BoxF1_curve.png``. On the preview
+and timestamped event list, green means a qualifying current score, at least
+three qualifying observations for the same track and label in the last five
+processed frames, and an observed mean of at least 0.55. Yellow means tentative;
+red means a score below 0.55 (candidates below 0.25 are filtered by the detector).
+Motion uses the weaker of the two endpoint confirmation levels. The displayed
+minimum/maximum and mean are summaries of observed detector scores, not a
+statistical confidence interval. Only green detection observations count in
+transcript windows, and only green CV events are sent to the AI summary; all
+events are retained in the local JSONL log. Validate the policy on actual
+camera footage before interpreting the validation F1 as deployed performance.
+
+This live preview still requires a working SD card because the current session
+start path opens the AVI on SD before it starts camera capture. It also requires
+the firmware changes in this branch to be built and flashed. Join the ESP32 and
+laptop to the same 2.4 GHz hotspot, run ``wifi_test`` on the board, then start
+the host app from the repository root using the Python environment where
+``ultralytics`` and ``opencv-python`` are installed. Set ``ANTHROPIC_API_KEY``
+before launching to enable summary generation. On macOS (zsh), use a hidden
+prompt to enter the key without storing it in shell history::
+
+    read -rs 'ANTHROPIC_API_KEY?Paste Claude API key and press Return: '
+    printf '\n'
+    export ANTHROPIC_API_KEY
+
+To replace the key, wait for recordings and uploads to finish, stop the
+dashboard with Ctrl+C, repeat these commands, and relaunch it in the same
+terminal. No firmware rebuild or flash is needed. See the Mac demo walkthrough
+for the exact launch command.
+
+Then run the app with the trained weights::
+
+    python lablens/tools/lablens_live_demo.py --provider anthropic --model lablens/output/cv/training/chemeq25-yolo11n/weights/best.pt
+
+Open ``http://127.0.0.1:8080`` on the laptop. Summaries use the Claude Python
+SDK (``pip install anthropic``) and ``claude-sonnet-5-5`` by default. Use
+``--model-name`` or ``ANTHROPIC_MODEL`` to choose another Claude model. The API key stays on the laptop and is never sent to the
+ESP32 or browser. To run camera preview without CV while the model is unavailable,
+omit ``--model``. Stop the app with ``Ctrl+C``. Keep this terminal open
+through recording and post-session transcript upload.
+
+Run ``wifi_setup`` with the laptop's hotspot IPv4 address and the receiver token
+as described above, then run ``wifi_test``. The live stream uses the same saved
+token and requires its default 32-character generated form. The browser UI only
+accepts local-loopback clients; the device's upload endpoint remains
+token-authenticated. Allow inbound Python traffic on TCP 8080 and UDP 8081 in
+the laptop firewall if prompted. A stopped recording sends a best-effort UDP
+stop marker; missed preview packets do not affect the AVI or transcript upload.
+
+Memory: three 115 KB frame buffers (about 0.35 MB) are allocated from PSRAM at the
+first session, before deferred Oido transcription. If they don't fit, the board prints
+``Camera: insufficient PSRAM ...`` and sessions continue without video; the same
+happens if the camera does not respond. Upstream's ESP32 camera interface sizes
+buffers from its own format, so the firmware gives it a 240x240 RGB565 size and
+sets only the sensor to JPEG; each frame ends at VSYNC and is trimmed at its JPEG
+end marker. Camera frame rate, capture-time SD write load, sustained upload
+throughput and low-power audio quality require further on-board testing.
+
+Receiver authentication and port ownership
+------------------------------------------
+Run either tools/lablens_live_demo.py or tools/transcript_receiver.py, not both:
+the live demo already includes the HTTP upload receiver on port 8080. Both now
+load lablens/.keys/wifi-upload-token.txt through the same helper. The older
+repository-root .keys/wifi-upload-token.txt is not used by these programs.
+Windows uses exclusive port binding, so a second receiver fails immediately.
+Startup and authentication errors report non-secret token fingerprints to help
+identify stale processes or mismatched configuration. Restart the selected
+server after changing its token file, then run wifi_test on the ESP32.

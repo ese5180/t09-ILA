@@ -1187,9 +1187,9 @@ static int i2s_esp32_configure(const struct device *dev, enum i2s_dir dir,
     const struct i2s_esp32_cfg *hw = dev->config;
     struct i2s_esp32_data *data = dev->data;
     if (dir != I2S_DIR_RX || hw->unit != 0 || cfg->word_size != 16 ||
-        cfg->channels != 1 || cfg->frame_clk_freq != 16000 ||
+        cfg->channels != 1 || cfg->frame_clk_freq != CONFIG_LABLENS_MIC_SAMPLE_RATE ||
         cfg->options != 0 || cfg->format != I2S_FMT_DATA_FORMAT_I2S ||
-        cfg->block_size != 640) {
+        cfg->block_size != CONFIG_LABLENS_MIC_SAMPLE_RATE / 50 * sizeof(int16_t)) {
         return -ENOTSUP;
     }
     int ret = i2s_esp32_config_check(dev, dir, cfg);
@@ -1203,7 +1203,7 @@ static int i2s_esp32_configure(const struct device *dev, enum i2s_dir dir,
     };
     i2s_hal_clock_info_t clock = {
         .sclk = i2s_esp32_get_source_clk_freq(I2S_ESP32_CLK_SRC),
-        .mclk = 16000 * 256, .bclk = 16000 * 64, .bclk_div = 4,
+        .mclk = cfg->frame_clk_freq * 256, .bclk = cfg->frame_clk_freq * 64, .bclk_div = 4,
     };
     if (clock.sclk == 0) { return -EIO; }
     clock.mclk_div = clock.sclk / clock.mclk;

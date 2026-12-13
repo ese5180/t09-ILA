@@ -1,6 +1,14 @@
 
 .DS_Store
+/.cv-venv/
+/runs/
+/yolo11n.pt
 /build/
+/wireless-demo/build*/
+/wireless-demo/.keys/
+__pycache__/
 /lablens/images
 /lablens/output
 .env
+
+.keys/

@@ -18,7 +18,7 @@ https://github.com/ese5180/t09-ILA
 
 ### Description
 
-Magic Hands helps researchers reconstruct experimental decisions that are easy to lose between bench work and writing up results. Its purpose is to reduce documentation effort and make deviations easier to review when troubleshooting or repeating an experiment.
+LabLens helps researchers reconstruct experimental decisions that are easy to lose between bench work and writing up results. Its purpose is to reduce documentation effort and make deviations easier to review when troubleshooting or repeating an experiment.
 
 ### Product Function
 
@@ -209,15 +209,51 @@ If the device resets without confirmation, MCUboot reverts to the previous appli
 Our bootloader is 52.6 KiB. Our existing application code is 419.3 KiB. The application receives the firmware through its MCUmgr service over BLE and writes it into the secondary flash slot. BLE transports the firmware from the phone to the XIAO. BLE was chosen because it works directly with a nearby phone, and it does not require Wi-Fi network provisioning. The downloaded firmware images are stored in the secondary partition of the onboard external SPI NOR flash. \\
 If there is an invalid signature, then the MCU boot will reject it because it verifies it with the public key. If there is a corrupted firmware download, then the image hash and signature validation will detect it.
 
+## LabLens dashboard: update the Claude API key
+
+The API key is only needed for **Generate AI summary**. Recording, uploading, and viewing history work without it. See [DEMO.md](DEMO.md) for the full Mac demo setup.
+
+1. Create or copy a new key from [Claude Console API keys](https://platform.claude.com/settings/keys).
+2. Wait for any recording or pending upload to finish, then stop the dashboard with `Ctrl+C` in its Mac terminal.
+3. In that same terminal, run the following (macOS zsh). Paste the new key at the hidden prompt and press Return:
+
+   ```zsh
+   read -rs 'ANTHROPIC_API_KEY?Paste Claude API key and press Return: '
+   printf '\n'
+   export ANTHROPIC_API_KEY
+   ```
+
+4. Install the Claude SDK once in `.cv-venv` (`.cv-venv/bin/pip install anthropic`), then restart the dashboard from the repository root:
+
+   ```zsh
+   .cv-venv/bin/python lablens/tools/lablens_live_demo.py --provider anthropic --model lablens/output/cv/training/chemeq25-yolo11n/weights/best.pt
+   ```
+
+5. Open [the dashboard](http://127.0.0.1:8080/), record a session, and click **Generate AI summary**.
+
+The key is exported only in the current terminal session; repeat the setup in a new terminal. Never commit the key or paste it into the ESP32 shell. There is no firmware rebuild or flash required. Claude API billing is separate from the Claude chat subscription.
+
+## Demo and hardware testing quick reference
+
+- [DEMO.md](DEMO.md): Mac setup, hotspot connection, recording, live CV, AI summaries, upload progress and SD recovery.
+- [Firmware README](lablens/README.rst): firmware builds, signed images, microphone power comparison, and Memfault checkoffs.
+- Normal microphone: `CONFIG_LABLENS_MIC_LOW_POWER=n` (16 kHz PCM, 1.024 MHz PDM clock). Low-power microphone: `CONFIG_LABLENS_MIC_LOW_POWER=y` (8 kHz PCM, 512 kHz clock). Both comparison images were built and signature-verified; the physical power savings still need measurement.
+- Video is recorded to the SD card before uploading. A successful transcript upload does not guarantee a successful AVI upload. Check `sd_ls /SD:/SESSIONS` or the recording history, and retry pending files with `sd_upload_pending` after processing finishes. Large videos may take minutes.
+- For back-to-back recording, press the upload pause button (D4/GPIO5 to GND) or run `upload_pause`. The busy LED on D3/GPIO4 stays on until capture finalization, transcription and upload cleanup finish; once it turns off, record again. Use the same button or `upload_resume` to deliver pending files later. See [demo instructions](DEMO.md#record-several-sessions-without-waiting-for-uploads).
+- Run `wiring_test` while idle to exercise both LEDs and verify both physical button presses without starting a recording. See [GPIO test instructions](DEMO.md#isolated-wiring-test-before-recording).
+- Live YOLO confidence: the validation F1-confidence curve peaks at F1 0.97 at threshold 0.541. The dashboard confirms a detection at 0.55 with 3 of 5 processed frames and mean score ≥0.55, displays the observed score range, and color-codes detections and motions. See [confidence policy and demo testing](DEMO.md#cv-confirmation-and-confidence-range).
+
+### Before pushing changes
+
+Keep local credentials, signing keys, trained weights, generated firmware, and recorded sessions out of Git. On a new checkout, obtain the required model/weights and the correct board signing key separately. In particular, the root `.keys/` folder can contain the private Wi-Fi upload token. Stage tracked modifications with `git add -u` and explicitly add only intended new source/configuration files; review `git status` before committing.
+
 ## Firmware build and management
 
 The maintained signed BLE/MCUboot and Memfault application is in [lablens](lablens/README.rst). That README contains direct west build/flash commands, configuration scopes and validation steps.
 
-Build commands:
-$env:ZEPHYR_BASE = "$HOME/zephyrproject/zephyr"                                              
-$env:PATH = "$HOME/zephyrproject/.venv/Scripts;$env:PATH"
-west build --sysbuild -b xiao_esp32s3/esp32s3/procpu/sense -d build/lablens-wifi lablens
-west flash -d build/lablens-wifi --domain lablens --no-rebuild --esp-device COM21 --reset-type watchdog-reset
+For Windows build instructions, see the opening section of the firmware README. For Mac builds and flashing the two microphone variants, see the [demo guide](DEMO.md#6-microphone-power-comparison).
 
 ## Images Version Control
-v2.2.1: LABLENS_EDGE_PROCESSING=n, test that recording and transcription works and transcript is immediately sent via wifi to server.
+v2.2.1: `LABLENS_EDGE_PROCESSING=n` records raw audio for laptop processing.
+
+v2.3.1+0: Deferred edge transcription, camera recording and live preview, authenticated chunked AVI uploads, history progress, optional Claude summary, and normal/low-power microphone variants. The microphone variants share the firmware version; use the separately named build directories to avoid mixing them up.
