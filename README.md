@@ -146,7 +146,7 @@ The hardware shall use the Seeed Studio XIAO ESP32-S3 Sense for local processing
 
 | ID | Description |
 |----|-------------|
-| HRS-01 | The recorder shall use the XIAO ESP32-S3 Sense with 8 MB PSRAM for processing and BLE communication with a computer. |
+| HRS-01 | The recorder shall use the XIAO ESP32-S3 Sense with 8 MB PSRAM for processing and BLE + WiFi communication with a computer. |
 | HRS-02 | The recorder shall use the included camera to capture experiment observations. |
 | HRS-03 | The recorder shall use the included PDM digital microphone for verbal notes. |
 | HRS-04 | The recorder shall use the included microSD slot and a 32 GB microSDHC card for event storage and media buffering. |
